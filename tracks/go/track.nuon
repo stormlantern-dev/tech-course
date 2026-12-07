@@ -20,8 +20,8 @@
     description: "An interactive Go course with a real Go toolchain running in your browser tab: an editor, go run and go test. No install, no server."
     og_title: "Learn Go in your browser"
     og_description: "An interactive Go course: an editor and the real Go toolchain (go run, go test) running in your browser tab. No install, no server."
-    og_alt: "Link card: \"Learn Go in your browser\"."
-    og_image: null
+    og_alt: "Link card: \"Learn Go in your browser\" and blog.stormlantern.nl/lessons/go, beside the course editor with a small Go program that sends results over a channel from goroutines, and the terminal below it showing go run and its three lines of output, on the teal storm picture of the Stormlantern blog."
+    og_image: "og-image.jpg"
     url: "https://blog.stormlantern.nl/lessons/go/"
   }
 }

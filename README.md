@@ -235,12 +235,13 @@ Details and measurements in NOTES.md, "Service Worker cache";
 
 ### Link previews
 
-`tracks/nushell/og-image.jpg` (1200×630) is the Nushell track's card when
-it is shared. `node scripts/og-image.mjs` makes it from the real terminal:
-it boots the built site, runs a Nushell pipeline, screenshots it and
-renders `tracks/nushell/og/card.html` around it, with the blog's storm
-picture as background. The Go track has no card image yet
-(`site.og_image: null`; its links get a text-only card).
+`tracks/<track>/og-image.jpg` (1200×630) is a track's card when it is
+shared. `node scripts/og-image.mjs --track nushell|go` makes it from the
+real course: it boots the built site (`dist/<track>/`), runs a Nushell
+pipeline (Nushell) or a small program with the Run button (Go),
+screenshots it and renders `tracks/<track>/og/card.html` around it, with
+the blog's storm picture as background. A track with `site.og_image: null`
+gets a text-only card.
 
 Link previews need absolute URLs, but the sites are path-independent, so
 the Open Graph and Twitter tags are added at build time from where a site
