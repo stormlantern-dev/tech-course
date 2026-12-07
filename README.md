@@ -251,6 +251,15 @@ nu scripts/build-site.nu --track nushell --site-url https://blog.stormlantern.nl
 nu scripts/build-site.nu --site-url-from-track     # every track, at its track.nuon site.url
 ```
 
+### Page views
+
+With a site URL, the build also adds the blog's GoatCounter loader
+(`analytics` in `scripts/build-site.nu`), so the course is counted like any
+other page on the blog: once per page load, under its path without the
+query (`?r=`, `?sw=0` and `?distro=` are not pages of their own), and not at
+all when the browser sends Do Not Track or Global Privacy Control. Local
+builds, without a site URL, have no loader.
+
 ### Releases, and how the blog uses them
 
 Pushing a tag `v*` runs [.github/workflows/release.yml](.github/workflows/release.yml),

@@ -11,7 +11,43 @@
 # --site-url-from-track, each track's own (track.nuon, site.url). Link
 # previews need absolute URLs (og:image, og:url), so the Open Graph and
 # Twitter tags are only added then; everything else in the site stays
-# relative and works under any path.
+# relative and works under any path. The blog's GoatCounter loader is also
+# only added then, so local builds and test runs are never counted.
+
+# The blog's GoatCounter (src/components/Analytics.astro in
+# stormlantern-dev/blog): the course is counted like any other page there.
+const GOATCOUNTER_ENDPOINT = "https://stormlantern-blog.goatcounter.com/count"
+
+# The page-view counter, as the blog loads it: count.js is not even
+# requested when the browser sends Do Not Track or Global Privacy Control.
+# The path is the page's path without the query, so a reload with ?r=, or
+# ?sw=0 and ?distro=, is not a page of its own. Not on the redirect that
+# adds the trailing slash (index.html), or that visit would count twice.
+def analytics [] {
+    r#'  <script>
+    // Page views, with the blog's GoatCounter (privacy page on the blog).
+    if ((location.pathname.endsWith("/") || location.pathname.endsWith(".html"))
+        && !(navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true)) {
+      window.goatcounter = { path: () => location.pathname };
+      const s = document.createElement("script");
+      s.async = true;
+      s.src = "https://gc.zgo.at/count.js";
+      s.dataset.goatcounter = "ENDPOINT";
+      document.head.appendChild(s);
+    }
+  </script>'# | str replace "ENDPOINT" $GOATCOUNTER_ENDPOINT
+}
+
+# Replace the HTML comment that starts with `marker` (e.g. "social-meta:")
+# by `content`; fail if it is not there.
+def replace-marker [html: path, marker: string, content: string] {
+    let text = (open --raw $html)
+    let open_tag = $"  <!-- ($marker)"
+    if not ($text | str contains $open_tag) { error make { msg: $"web/index.html has no ($marker) marker" } }
+    let start = ($text | str index-of $open_tag)
+    let end = ($text | str substring $start.. | str index-of "-->") + $start + 3
+    $"($text | str substring ..<$start)($content)($text | str substring $end..)" | save --raw --force $html
+}
 
 def esc-html [] { $in | str replace --all "&" "&amp;" | str replace --all '"' "&quot;" | str replace --all "<" "&lt;" }
 
@@ -206,13 +242,9 @@ def build-track [root: path, track: record, out: path, image: path, url: string,
     if ($url | is-not-empty) {
         if not ($url =~ '^https?://') { error make { msg: $"--site-url must be an absolute http(s) URL, got ($url)" } }
         let url = if ($url | str ends-with "/") { $url } else { $"($url)/" }
-        let marker = "  <!-- social-meta:"
-        let text = (open --raw $html)
-        if not ($text | str contains $marker) { error make { msg: "web/index.html has no social-meta marker" } }
-        let start = ($text | str index-of $marker)
-        let end = ($text | str substring $start.. | str index-of "-->") + $start + 3
-        $"($text | str substring ..<$start)(social-meta $url $track.site)($text | str substring $end..)" | save --raw --force $html
-        print $"social meta tags for ($url)"
+        replace-marker $html "social-meta:" (social-meta $url $track.site)
+        replace-marker $html "analytics:" (analytics)
+        print $"social meta tags and page-view counter for ($url)"
     }
 
     if $with_alpine {
