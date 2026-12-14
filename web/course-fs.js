@@ -15,12 +15,14 @@
 //
 // The device runs with cache: false, so the guest asks for names and
 // attributes every time; a changed mtime makes it drop stale pages.
-import { FSError } from "./lot/dist/index.js";
+import { FSError } from "wali-runtime";
 
 const VERSION = 1;
 const MAX_FILE = 64 * 1024;
 const MAX_TOTAL = 1024 * 1024;
-const SKIP_DIRS = new Set([".git", "target"]);
+// .state holds the trainer's progress, which the page keeps under its own
+// key (main.js) and writes back here before boot.
+const SKIP_DIRS = new Set([".git", "target", ".state"]);
 const S_IFDIR = 0o040000, S_IFREG = 0o100000, S_IFLNK = 0o120000;
 
 const now = () => {
@@ -48,7 +50,7 @@ export class CourseFS {
   constructor({ storageKey = "lessons/rust/files", onChange } = {}) {
     this.root = mkNode("dir", S_IFDIR | 0o755);
     this.storageKey = storageKey;
-    this.onChange = onChange;
+    this.listeners = onChange ? [onChange] : [];
     this.timer = null;
     this.load();
   }
@@ -75,6 +77,9 @@ export class CourseFS {
     const n = this.walk(path);
     return n && n.type === "file" ? new TextDecoder().decode(n.data.subarray(0, n.size)) : null;
   }
+
+  /** Called (debounced) after files change, by the guest or the page. */
+  addListener(fn) { this.listeners.push(fn); }
 
   /** For the editor: write a file from the page side. */
   writeFile(path, text) {
@@ -135,7 +140,7 @@ export class CourseFS {
 
   changed() {
     clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; this.save(); this.onChange?.(); }, 500);
+    this.timer = setTimeout(() => { this.timer = null; this.save(); for (const fn of this.listeners) fn(); }, 500);
   }
 
   /** Forget everything (lesson reset). */

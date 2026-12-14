@@ -62,3 +62,22 @@ The kernel, busybox, apk-tools and other GPL-2.0 components above are
 distributed in binary form. Their complete corresponding source is
 available from the upstream locations listed above (unkernel at tag
 `v0.3.0-261202-b033dc7`, Alpine aports `3.24-stable`).
+
+## The Rust track (`dist/rust/`)
+
+The Rust track runs on another system than the other two: Linux compiled to
+WebAssembly, where every guest program is a wasm32 module. Nothing of
+unkernel or Alpine is in it.
+
+| Component | Version | License | Source |
+| --- | --- | --- | --- |
+| wali-runtime (`vendor/wali-runtime/dist/`): the page side of the machine, our WALI system-call bridge, and tombl/distro's `@lowland/kernel`, `@lowland/bytes` and `linux-guest/network.ts` | see `SOURCES.md` in that directory | MIT (`LICENSE`; tombl's: `LICENSE-tombl`) | wali-runtime; tombl/distro at `7627e66` (https://github.com/tombl/distro) |
+| Linux for wasm (`vendor/wali-runtime/vmlinux.wasm`) | 7.1 | GPL-2.0-only WITH Linux-syscall-note | https://github.com/kilian-ai/linux, branch `wasm-linuxontab-7.1`, commit `f11cdab81c6436625f8be5e9dc0f70c7215fd04c`; `make linuxontab_defconfig vmlinux.wasm` with LLVM 19. The binary names this commit in its `.linuxontab.source` section |
+| The guest's root (`distros/initramfs-<h>.cpio.gz`): our init (PID 1), the cargo configuration, `lld` (the linker), the CA bundle and the crates the lessons use | | ours: MIT; lld: Apache-2.0 WITH LLVM-exception; CA bundle: MPL-2.0 (Mozilla's, unmodified); crates: MIT, Apache-2.0, Unicode-3.0, Zlib | wali-runtime (`guest/`); LLVM from the rustc source tarball below; the crates' versions in their `.cargo-checksum.json`, from crates.io |
+| The toolchain (`rustdisk/`): rustc, cargo, clippy, rustfmt, rust-analyzer and Rust's standard library for `wasm32-wali-linux-musl`, Nushell, and `rust-lld` (ours) | rustc nightly 2026-12-11 (`cb1dc3302`); Nushell 0.117.0 | Rust: MIT OR Apache-2.0; LLVM: Apache-2.0 WITH LLVM-exception; Nushell: MIT; libgit2 (in cargo): GPL-2.0 with the linking exception; a few crates MPL-2.0 (colored, option-ext, im-rc, bitmaps, sized-chunks; in Nushell also cssparser, cssparser-macros, dtoa-short, nucleo-matcher, selectors) | the official `rustc-nightly-src` tarball of that date (with LLVM and every crate), with the patches in the toolchain build's `PATCHES.md`; https://github.com/nushell/nushell/tree/0.117.0; the C library: https://github.com/dlouwers/wali-musl-libc, branch `course` |
+| The course archive (`distros/course-<h>.cpio`): the trainer, the lessons, the shell setup | | MIT | this repository (`tracks/rust/`, `tracks/common/`) |
+
+ghostty-web, Monaco and the font are the same as for the other tracks.
+
+The kernel is the only GPL-2.0 program in the Rust track. Its complete
+corresponding source is the commit above.

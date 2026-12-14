@@ -8,12 +8,13 @@ boots a real Linux kernel compiled to WebAssembly
 behind it: the host only serves static files, and nothing you type leaves
 the tab.
 
-Two tracks, each its own site and image:
+Three tracks, each its own site and image:
 
 | Track | Layout | What runs in the guest |
 | --- | --- | --- |
 | [Nushell](tracks/nushell/) (11 lessons) | the terminal fills the page; `lesson` and `check { pipeline }` in Nushell | Nushell 0.117 |
 | [Go](tracks/go/) (28 lessons) | lesson pane, Monaco editor, terminal | Go 1.27 (`go run`, `go test`, `go vet`, `gofmt`), with Nushell as the shell |
+| [Rust](tracks/rust/) (7 lessons) | lesson pane, Monaco editor, terminal | Rust nightly (`cargo run`, `cargo test`, `cargo fmt`, clippy) compiled to WebAssembly, on Linux for wasm instead of unkernel, with Nushell as the shell |
 
 ```
 keypress → ghostty-web → pty.write() ─┐
@@ -43,6 +44,33 @@ Shift+Insert pastes, and Ctrl+C stays the interrupt.
 
 [NOTES.md](NOTES.md) has what was measured and verified, the failure
 modes, and why things are built the way they are.
+
+### The Rust track
+
+The Rust track runs on another machine: Linux compiled to WebAssembly
+(tombl/distro's runtime with our WALI system-call bridge,
+[web/wali.js](web/wali.js)), where every program is a wasm32 module. The
+whole Rust toolchain (rustc, cargo, clippy, rustfmt) and Nushell are built
+for `wasm32-wali-linux-musl`. The lessons' crates (rand, serde,
+serde_json) are in the system, so nothing leaves the tab here either.
+`~/course` is a file system on the page (a virtio-fs share,
+[web/course-fs.js](web/course-fs.js)), kept in localStorage like the Go
+track's; the editor writes into it directly.
+
+The machine needs SharedArrayBuffer, so the page must be cross-origin
+isolated. GitHub Pages cannot send those headers, so the Service Worker adds
+them (`ISOLATE` in [web/sw.js](web/sw.js)); a first visit reloads once when
+it takes control. It runs in Chrome/Edge, Firefox and Safari with
+cross-origin isolation (no JSPI needed).
+
+Its system is not built here: `nu scripts/build-site.nu --track rust` takes
+four inputs from the toolchain build in `build/wali/` (the runtime and
+kernel, the initramfs, and the toolchain disk in chunks; see
+`build-wali-track` in [scripts/build-site.nu](scripts/build-site.nu)), adds
+the track's own archive (trainer, lessons, shell setup) and Monaco.
+`node tests/rust.mjs` drives every lesson in a real browser. The site is
+about 170 MB; a first visit downloads about 77 MB before the prompt, and the
+rest of the toolchain in the background.
 
 ## Requirements
 

@@ -1,0 +1,2 @@
+Hello, Rust!
+I am learning Rust in my browser.

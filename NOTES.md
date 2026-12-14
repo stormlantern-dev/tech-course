@@ -2152,3 +2152,84 @@ The same test also showed a mistake in my own test scripts. The bench
 compared positions in the raw buffer with the stripped one, so it showed
 output too short. proto-coursefs.mjs slices the raw buffer first. For
 proto-bench.mjs this only affected DUMP, not the timings.
+
+## The Rust track (2026-12-14, built and tested)
+
+`tracks/rust/` is a third track with the IDE layout, on the wali runtime
+instead of unkernel. `nu scripts/build-site.nu --track rust` makes
+`dist/rust/` (171 MB) from `build/wali/` plus the track's own files.
+
+What it takes from the prototype, and what is new:
+- **web/wali.js** boots the machine: the initramfs, then the course archive
+  appended (`distros/course-<h>.cpio`: trainer, lessons, `look.nu`, and a
+  `setup.nu` over the base one; the kernel unpacks newc archives in a row),
+  the toolchain disk in chunks (`rustdisk/manifest-<h>.json`, chunks in
+  `rustdisk/c/`, cached by wali.js in its own Cache Storage), CourseFS on
+  virtio-fs, no network device (`wali_vendor`). It returns a pty-like
+  object, so main.js's `connect` serves both runtimes.
+- **web/ide.js** takes either runtime's ~/course: unkernel's MemoryFs (saved
+  through the guest, as before) or the CourseFS (saved directly). Language,
+  format command and indent come from `track.nuon`'s `editor`; gopls only
+  for Go. The Go IDE test (`tests/ide.mjs`) still passes, and so do
+  `tests/browser.mjs` (Nushell) and `tests/sw.mjs`.
+- **Isolation on GitHub Pages.** The runtime needs SharedArrayBuffer. The
+  Service Worker adds COOP/COEP/CORP to every response in its scope when
+  build-site sets `ISOLATE` (Rust only). COEP is `credentialless`, so the
+  blog's counter (cross-origin script) still loads; Safari gets
+  `require-corp`, which blocks the counter. A first visit is not served by
+  the worker, so main.js reloads once when it is in control (marked in
+  sessionStorage, so it never loops and the counter skips that reload).
+  Checked in Chromium and Firefox with serve.mjs without `--isolate`.
+- **The trainer** is the Go one with cargo: `output` checks build and run
+  the program (`<target>/debug/<name>.wasm`), `test` checks copy the
+  learner's files to `/tmp/rust-check/<slug>`, add `check/*.rs` as
+  `tests/course_check.rs` and run `cargo test --test course_check -- -Z
+  unstable-options --format json` (the toolchain is nightly). No `timeout`
+  and no `chmod`: the guest has no coreutils. Progress is in
+  `~/course/.state`, which CourseFS does not keep; the page writes it back
+  from its own key before boot.
+- **The terminal size.** The guest got the size from before the lesson pane
+  appeared (137 columns against 89), so the right prompt wrapped. main.js
+  now fits again before boot and resends the size once connected.
+- **Seven lessons**: hello (output), variables and functions, ownership and
+  borrowing, structs/enums/match, Option/Result/`?`, a crate (rand,
+  `cargo add`), traits and derive with serde. Solutions pass and starters
+  fail on the host (rustc 1.94) and in the browser.
+
+`tests/rust.mjs` drives every lesson in Chromium and Firefox, served like
+Pages (no isolation headers, `--prefix /lessons/rust`):
+
+| lesson | check on the starter (fails) | check on the solution (passes) |
+|---|---|---|
+| 1 hello | 2.8 s | 0.6 s |
+| 2 variables | 2.8 s | 3.0 s |
+| 3 ownership | 3.0 s | 3.8 s |
+| 4 structs | 2.8 s | 2.5 s |
+| 5 errors | 3.0 s | 3.5 s |
+| 6 rand | 4.3 s | 14.3 s (rand's first build) |
+| 7 serde | 32.8 s (serde's first build) | 3.5 s |
+
+- Welcome text 1.7 s after the page is opened (first visit, the reload
+  included; Firefox 2.4 s), and the same after a reload. `cargo run` of
+  lesson 1 takes 1.3 s.
+- After a reload the progress is back ("all 7 lessons done") and so are the
+  files.
+- `cargo fmt` from the button reformats, and the result reaches the editor.
+- A first visit downloads 77 MB before the prompt (47 MB of it is the
+  toolchain disk's chunks that nu needs), then the rest in the background:
+  166 MB in all, from Cache Storage after that.
+
+CI: `rust-site` in release.yml builds the site on a tag from one archive of
+`build/wali/` (`scripts/wali-inputs.nu pack`, 155 MB, pinned in
+`image/pins.nuon` as `wali`). Its `url` is null until the archive is
+published, and the job then only says so.
+
+Not done yet, all for publishing:
+- The kernel source next to the page (a mirror of kilian-ai/linux at
+  `f11cdab8`, or our own build from it).
+- wali-runtime (MIT, with the clean-room bridge) and the toolchain build
+  recipe in a public repository; the musl fork's `course` branch is already
+  on GitHub.
+- The wali archive as a release asset, its URL in the pin.
+- A release tag here, then the blog's `lessons.json` and the Learning tab.
+- Not tried: Safari (no Safari here), phones (2 GiB guest memory).

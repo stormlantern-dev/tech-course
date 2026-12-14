@@ -20,10 +20,14 @@
 // so the learner sees what runs. The trainer answers with OSC messages
 // (main.js hands them to onMessage): { event: "open", lesson } when a
 // lesson is opened in the shell, progress records after a check.
-import { MemoryFs } from "unkernel";
-
-const HOME = "/home/user";
-const MOUNT = `${HOME}/course`;
+//
+// The Rust track (runtime "wali") runs on another kernel: there ~/course is
+// a virtio-fs share of a CourseFS on this page (course-fs.js), which keeps
+// its own copy in localStorage. The guest asks it for every name and
+// attribute (no caching), so the editor writes into it directly, and a
+// `cargo run` right after sees the new code.
+//
+//   editor ── save: courseFs.writeFile ──▶ CourseFS ◀──virtio-fs── guest
 const FILES_VERSION = 1;
 // Kept per file and in all: localStorage gives a few MB per origin, shared
 // with the blog, and a learner's code is a few kB.
@@ -126,7 +130,64 @@ function markdown(md) {
   return out.join("\n");
 }
 
+// ---- ~/course, per runtime -------------------------------------------------
+// Both give the editor: readText(path) (throws when missing), save(path,
+// text) → error text or null, and onChange(fn) for changes by the guest.
+
+// unkernel (Go): a MemoryFs mounted over 9p; saved through the guest.
+async function unkernelCourse({ vm, filesKey, mark }) {
+  const { MemoryFs } = await import("unkernel");
+  const mount = "/home/user/course";
+  const saved = loadFiles(filesKey);
+  const fs = new MemoryFs();
+  for (const [p, text] of Object.entries(saved)) fs.writeFile("/" + p, text);
+  await vm.mount(mount, fs);
+  mark("courseMounted");
+  let persistTimer = 0;
+  const persist = () => {
+    clearTimeout(persistTimer);
+    persistTimer = setTimeout(() => {
+      try {
+        localStorage.setItem(filesKey, JSON.stringify({ v: FILES_VERSION, files: snapshot(fs) }));
+      } catch {
+        // blocked or full: the course works without it
+      }
+    }, 500);
+  };
+  return {
+    mount,
+    readText: (path) => fs.readText("/" + path),
+    async save(path, text) {
+      const r = await vm.exec("sh", ["-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", `${mount}/${path}`], { input: text });
+      return r.exitCode === 0 ? null : r.stderr.trim();
+    },
+    onChange(fn) { fs.onChange(() => { persist(); fn(); }); },
+  };
+}
+
+// wali (Rust): the page's CourseFS, already attached to the machine.
+function waliCourse(courseFs) {
+  return {
+    mount: "/root/course",
+    readText(path) {
+      const t = courseFs.readFile(path);
+      if (t === null) throw new Error(`${path}: not found`);
+      return t;
+    },
+    async save(path, text) { courseFs.writeFile(path, text, { quiet: true }); return null; },
+    onChange(fn) { courseFs.addListener(fn); },
+  };
+}
+
 // ---- Monaco -----------------------------------------------------------------
+
+// The editor language for a lesson file.
+function languageOf(file) {
+  if (file.endsWith(".go") || file.endsWith(".mod")) return "go";
+  if (file.endsWith(".rs")) return "rust";
+  if (file.endsWith(".toml")) return "ini";
+  return file.endsWith(".md") ? "markdown" : "plaintext";
+}
 
 function loadMonaco(base) {
   return new Promise((resolve, reject) => {
@@ -181,29 +242,16 @@ const MOCHA_THEME = {
 
 // ---- the IDE -----------------------------------------------------------------
 
-export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark }) {
+export async function setupIde({ vm, courseFs, track, monacoBase, lessonsUrl, status, mark }) {
   const filesKey = `${track.progress_key.replace(/\/progress$/, "")}/files`;
   const lessons = await (await fetch(lessonsUrl)).json();
   const byId = new Map(lessons.map((l) => [l.id, l]));
+  // How the track's code is edited (track.nuon, editor); Go's by default.
+  const ed = { language: "go", format: "gofmt -l -w . | ignore", insert_spaces: false, lsp: "gopls", ...(track.editor ?? {}) };
 
-  // ~/course: the saved files, mounted before the shell starts.
-  const saved = loadFiles(filesKey);
-  const fs = new MemoryFs();
-  for (const [p, text] of Object.entries(saved)) fs.writeFile("/" + p, text);
-  await vm.mount(MOUNT, fs);
-  mark("courseMounted");
-
-  let persistTimer = 0;
-  const persist = () => {
-    clearTimeout(persistTimer);
-    persistTimer = setTimeout(() => {
-      try {
-        localStorage.setItem(filesKey, JSON.stringify({ v: FILES_VERSION, files: snapshot(fs) }));
-      } catch {
-        // blocked or full: the course works without it
-      }
-    }, 500);
-  };
+  // ~/course: the saved files, there before the shell starts.
+  const course = courseFs ? waliCourse(courseFs) : await unkernelCourse({ vm, filesKey, mark });
+  const MOUNT = course.mount;
 
   const monacoP = loadMonaco(monacoBase);
   let monaco = null, editor = null;
@@ -232,10 +280,10 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
     const text = m.getValue();
     if (lastSaved.get(path) === text) return;
     lastSaved.set(path, text);
-    const r = await vm.exec("sh", ["-c", 'mkdir -p "$(dirname "$1")" && cat > "$1"', "sh", `${MOUNT}/${path}`], { input: text });
-    if (r.exitCode !== 0) {
+    const err = await course.save(path, text);
+    if (err !== null) {
       lastSaved.delete(path);
-      status(`could not save ${path}: ${r.stderr.trim()}`, "error");
+      status(`could not save ${path}: ${err}`, "error");
     }
     markTabs();
   }
@@ -244,13 +292,12 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
 
   // ---- guest changes → editor ----
   let changeTimer = 0;
-  fs.onChange(() => {
-    persist();
+  course.onChange(() => {
     clearTimeout(changeTimer);
     changeTimer = setTimeout(() => {
       for (const [path, m] of models) {
         let text;
-        try { text = fs.readText("/" + path); } catch { continue; }
+        try { text = course.readText(path); } catch { continue; }
         if (text === lastSaved.get(path) || text === m.getValue()) continue;
         lastSaved.set(path, text);
         m.pushEditOperations([], [{ range: m.getFullModelRange(), text }], () => null);
@@ -287,10 +334,12 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
     clearTimeout(saveTimer);
     run(`lesson ${lesson.id} --restart --yes`);
   });
+  $("#btn-format").textContent = ed.format_label ?? "gofmt";
+  $("#btn-format").title = `Format with ${ed.format_label ?? "gofmt"}`;
   $("#btn-format").addEventListener("click", async () => {
     if (!active || !lesson) return;
     await save(active);
-    run(`gofmt -l -w . | ignore`);
+    run(ed.format);
   });
 
   function showLesson(l) {
@@ -303,8 +352,8 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
     $("#btn-run").textContent = `▶ ${l.run}`;
     $("#lesson-done").hidden = !passed.has(l.id);
     if (monaco) {
-      for (const pre of body.querySelectorAll('pre.code[data-lang="go"]')) {
-        monaco.editor.colorize(pre.textContent, "go", { tabSize: 4 }).then((html) => { pre.innerHTML = html; });
+      for (const pre of body.querySelectorAll(`pre.code[data-lang="${ed.language}"]`)) {
+        monaco.editor.colorize(pre.textContent, ed.language, { tabSize: 4 }).then((html) => { pre.innerHTML = html; });
       }
     }
     openFiles(l);
@@ -320,10 +369,10 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
     for (const f of l.files) {
       const path = pathOf(l, f);
       let text;
-      try { text = fs.readText("/" + path); } catch { continue; }
+      try { text = course.readText(path); } catch { continue; }
       let m = models.get(path);
       if (!m) {
-        m = monaco.editor.createModel(text, f.endsWith(".go") ? "go" : f.endsWith(".mod") ? "go" : "plaintext", monaco.Uri.parse(`file://${MOUNT}/${path}`));
+        m = monaco.editor.createModel(text, languageOf(f), monaco.Uri.parse(`file://${MOUNT}/${path}`));
         models.set(path, m);
         lastSaved.set(path, text);
         m.onDidChangeContent(() => {
@@ -423,7 +472,7 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
     fontFamily: '"JetBrainsMono NFM", ui-monospace, Menlo, monospace',
     fontSize: 14,
     tabSize: 4,
-    insertSpaces: false, // gofmt uses tabs
+    insertSpaces: ed.insert_spaces, // gofmt uses tabs, rustfmt spaces
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     renderWhitespace: "none",
@@ -440,7 +489,7 @@ export async function setupIde({ vm, track, monacoBase, lessonsUrl, status, mark
   const lspParam = new URLSearchParams(location.search).get("lsp");
   let lsp = null;
   async function startLsp() {
-    if (lsp || lspParam === "0" || (lspParam !== "1" && matchMedia("(pointer: coarse)").matches)) return;
+    if (lsp || ed.lsp !== "gopls" || lspParam === "0" || (lspParam !== "1" && matchMedia("(pointer: coarse)").matches)) return;
     lsp = {};
     const { startGopls } = await import("./lsp.js");
     lsp = await startGopls({ vm, monaco, root: MOUNT, mark });

@@ -1,0 +1,6 @@
+{
+  title: "Hello, Rust"
+  files: ["src/main.rs"]
+  hint: "Change the text of the existing `println!(...)` to `Hello, Rust!`, then add a second line below it: `println!(\"I am learning Rust in my browser.\");`. Run `cargo run` to see what it prints."
+  check: { kind: "output" }
+}

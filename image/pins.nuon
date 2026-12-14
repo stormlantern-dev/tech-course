@@ -67,4 +67,14 @@
   # 2026-12-04T00:00:00Z. (Each track's distro name and volume UUID are in
   # its track.nuon.)
   source_date_epoch: 1796342400
+  # The Rust track's system: runtime and kernel, initramfs and the
+  # toolchain disk, from the toolchain build (scripts/wali-inputs.nu packs
+  # build/wali/ into this archive; build-wali-track in build-site.nu says
+  # what is in it). CI fetches it instead of building the toolchain.
+  # url stays null until the archive is published as a release asset.
+  wali: {
+    url: null
+    sha256: "34d1971c509ed77b9e57c2b471eb15ed3ac295d5342059026c303d85db9357fd"
+    size: 155067927
+  }
 }

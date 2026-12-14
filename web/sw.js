@@ -19,9 +19,19 @@
 // GitHub Pages' HTTP cache keeps files for 10 minutes only and every
 // deploy changes every ETag (NOTES.md, "How GitHub Pages caches"), so
 // without this a visit downloads the ~25 MB (Nushell) or ~90 MB (Go) again.
+//
+// Tracks whose runtime needs SharedArrayBuffer (Rust: wali.js) must be
+// cross-origin isolated, and GitHub Pages cannot send the headers for that.
+// build-site.nu sets ISOLATE for them: this worker then adds COOP and COEP
+// to every response it serves in its scope, the page's included. COEP is
+// "credentialless", so the blog's page counter (a cross-origin script)
+// still loads; Safari does not know that value, so it gets "require-corp",
+// which blocks the counter but isolates the page.
+const ISOLATE = false;
+const COEP = /Safari\//.test(self.navigator.userAgent) && !/Chrome\/|Chromium\/|Firefox\//.test(self.navigator.userAgent) ? "require-corp" : "credentialless";
 const CACHE = "course-files-v1";
 const SCOPE = new URL(self.registration.scope).pathname; // e.g. /lessons/go/
-const HASHED = /^(app-[0-9a-f]{12}\/|fonts-[0-9a-f]{12}\/|vendor\/[a-z0-9-]+-[0-9a-f]{12}\/|distros\/course-[0-9a-f]{12}\.erofs$)/;
+const HASHED = /^(app-[0-9a-f]{12}\/|fonts-[0-9a-f]{12}\/|vendor\/[a-z0-9-]+-[0-9a-f]{12}\/|distros\/[a-z]+-[0-9a-f]{12}\.(erofs|cpio|cpio\.gz)$)/;
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (e) => e.waitUntil(self.clients.claim()));
@@ -32,9 +42,20 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin !== location.origin || !url.pathname.startsWith(SCOPE)) return;
   const rel = url.pathname.slice(SCOPE.length);
-  if (HASHED.test(rel)) e.respondWith(hashed(req, url));
-  else if (req.mode === "navigate" && (rel === "" || rel === "index.html")) e.respondWith(page(req, url));
+  if (HASHED.test(rel)) e.respondWith(hashed(req, url).then(isolate));
+  else if (req.mode === "navigate" && (rel === "" || rel === "index.html")) e.respondWith(page(req, url).then(isolate));
+  else if (ISOLATE) e.respondWith(fetch(req).then(isolate));
 });
+
+// The response with the isolation headers (ISOLATE only).
+function isolate(res) {
+  if (!ISOLATE || res.type === "opaque" || res.type === "opaqueredirect" || res.status === 0) return res;
+  const headers = new Headers(res.headers);
+  headers.set("Cross-Origin-Opener-Policy", "same-origin");
+  headers.set("Cross-Origin-Embedder-Policy", COEP);
+  headers.set("Cross-Origin-Resource-Policy", "same-origin");
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
+}
 
 self.addEventListener("message", (e) => {
   if (e.data?.type === "keep" && Array.isArray(e.data.dirs)) e.waitUntil(keepOnly(e.data.dirs));
