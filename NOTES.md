@@ -2254,3 +2254,7 @@ switched on. Not covered: `image/pins.nuon` (Nushell, Go, the Debian
 image digest), the Rust toolchain, and the lesson crates. Those must not
 be bumped in `Cargo.toml` anyway: the crates are vendored on the toolchain
 disk.
+
+The prototype page (`proto/lot/`, on LinuxOnTab's runtime) is gone from the
+repository now that the Rust track runs on our own runtime; the notes above
+describe it as it was.
