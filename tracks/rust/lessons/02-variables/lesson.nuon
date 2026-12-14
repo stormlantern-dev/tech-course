@@ -1,0 +1,7 @@
+{
+  title: "Variables, types and functions"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "Convert the `i32` before you compute: `c as f64 * 9.0 / 5.0 + 32.0`, with no semicolon after it so it is the function's value. For `describe`, `format!(\"{name} is {age} years old\")` builds the `String`."
+  check: { kind: "test" }
+}

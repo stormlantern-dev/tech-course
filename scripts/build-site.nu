@@ -23,10 +23,13 @@ const GOATCOUNTER_ENDPOINT = "https://stormlantern-blog.goatcounter.com/count"
 # The path is the page's path without the query, so a reload with ?r=, or
 # ?sw=0 and ?distro=, is not a page of its own. Not on the redirect that
 # adds the trailing slash (index.html), or that visit would count twice.
+# Likewise not on the Rust track's one reload that makes a first visit
+# cross-origin isolated (main.js marks it in sessionStorage).
 def analytics [] {
     r#'  <script>
     // Page views, with the blog's GoatCounter (privacy page on the blog).
-    if ((location.pathname.endsWith("/") || location.pathname.endsWith(".html"))
+    const isolating = (() => { try { return sessionStorage.getItem("course-coi-reload") === "1"; } catch { return false; } })();
+    if ((location.pathname.endsWith("/") || location.pathname.endsWith(".html")) && !isolating
         && !(navigator.doNotTrack === "1" || navigator.globalPrivacyControl === true)) {
       window.goatcounter = { path: () => location.pathname };
       const s = document.createElement("script");
@@ -111,6 +114,7 @@ def main [
     --site-url-from-track      # each track's site.url from track.nuon
     --out: path                # default dist/<track>
     --image: path              # default build/<track>.erofs
+    --wali: path               # runtime "wali" (Rust): its inputs, default build/wali
 ] {
     let root = ($env.FILE_PWD | path dirname)
     cd $root
@@ -124,13 +128,17 @@ def main [
     for t in $tracks {
         let cfg = (open $"tracks/($t)/track.nuon")
         let url = if $site_url_from_track { $cfg.site.url } else { $site_url | default ($env.SITE_URL? | default "") }
-        (build-track $root $cfg ($out | default $"dist/($t)") ($image | default $"build/($t).erofs") $url $with_alpine)
+        if ($cfg.runtime? | default "unkernel") == "wali" {
+            (build-wali-track $root $cfg ($out | default $"dist/($t)") ($wali | default "build/wali") $url)
+        } else {
+            (build-track $root $cfg ($out | default $"dist/($t)") ($image | default $"build/($t).erofs") $url $with_alpine)
+        }
     }
 }
 
 # Every lesson of an IDE track, for the page's lesson pane: id, title,
 # files, how to run it, and the Markdown text.
-def lessons-json [dir: path] {
+def lessons-json [dir: path, track: record] {
     ls $dir | where type == dir | get name | sort | each {|d|
         let slug = ($d | path basename)
         let meta = (open ($d | path join lesson.nuon))
@@ -139,10 +147,31 @@ def lessons-json [dir: path] {
             slug: $slug
             title: $meta.title
             files: $meta.files
-            run: ($meta.run? | default (if $meta.check.kind == "tests" { "go test" } else { "go run ." }))
+            run: ($meta.run? | default ($track.editor?.run? | default (if $meta.check.kind == "tests" { "go test" } else { "go run ." })))
             markdown: (open --raw ($d | path join lesson.md))
         }
     } | to json --raw
+}
+
+# Monaco's AMD build for the IDE layout, staged in `dest`.
+def stage-monaco [dest: path] {
+    # Monaco's AMD build (no bundler needed), without the TypeScript,
+    # CSS, HTML and JSON language services the course never uses. The
+    # editor's worker gets a fixed name for ide.js.
+    let mon = "node_modules/monaco-editor"
+    mkdir $dest
+    cp -r $"($mon)/min/vs" $"($dest)/"
+    rm -f ...(glob $"($dest)/vs/{ts,css,html,json}*.worker*.js") ...(glob $"($dest)/vs/assets/{ts,css,html,json}.worker*.js") ...(glob $"($dest)/vs/{ts,css,html,json}Mode-*.js")
+    cp ...(glob $"($dest)/vs/assets/editor.worker-*.js") $"($dest)/vs/assets/editor.worker.js"
+    # The whole editor (suggestions, parameter hints, hover, find, ...)
+    # is what vs/editor/editor.main loads apart from the language
+    # services' workers removed above: its "index-<hash>" module. ("vs/
+    # editor" alone is the API without those features.) A module with a
+    # fixed name, vs/course-editor, points ide.js at it.
+    let main = (open --raw $"($dest)/vs/editor/editor.main.js")
+    let index = ($main | parse --regex '"\.\./(?<m>index-[A-Za-z0-9_-]+)"' | get m | first)
+    'define("vs/course-editor",["./INDEX"],function(m){return m.monaco});' | str replace INDEX $index | save --raw --force $"($dest)/vs/course-editor.js"
+    cp $"($mon)/LICENSE" $"($mon)/ThirdPartyNotices.txt" $"($dest)/"
 }
 
 def build-track [root: path, track: record, out: path, image: path, url: string, with_alpine: bool] {
@@ -166,31 +195,13 @@ def build-track [root: path, track: record, out: path, image: path, url: string,
     cp $"($gw)/dist/__vite-browser-external-2447137e.js" $"($stage)/ghostty-web/"
     cp -r web/fonts $"($stage)/fonts"
     let ide = ($track.layout == "ide")
-    if $ide {
-        # Monaco's AMD build (no bundler needed), without the TypeScript,
-        # CSS, HTML and JSON language services the course never uses. The
-        # editor's worker gets a fixed name for ide.js.
-        let mon = "node_modules/monaco-editor"
-        mkdir $"($stage)/monaco"
-        cp -r $"($mon)/min/vs" $"($stage)/monaco/"
-        rm -f ...(glob $"($stage)/monaco/vs/{ts,css,html,json}*.worker*.js") ...(glob $"($stage)/monaco/vs/assets/{ts,css,html,json}.worker*.js") ...(glob $"($stage)/monaco/vs/{ts,css,html,json}Mode-*.js")
-        cp ...(glob $"($stage)/monaco/vs/assets/editor.worker-*.js") $"($stage)/monaco/vs/assets/editor.worker.js"
-        # The whole editor (suggestions, parameter hints, hover, find, ...)
-        # is what vs/editor/editor.main loads apart from the language
-        # services' workers removed above: its "index-<hash>" module. ("vs/
-        # editor" alone is the API without those features.) A module with a
-        # fixed name, vs/course-editor, points ide.js at it.
-        let main = (open --raw $"($stage)/monaco/vs/editor/editor.main.js")
-        let index = ($main | parse --regex '"\.\./(?<m>index-[A-Za-z0-9_-]+)"' | get m | first)
-        'define("vs/course-editor",["./INDEX"],function(m){return m.monaco});' | str replace INDEX $index | save --raw --force $"($stage)/monaco/vs/course-editor.js"
-        cp $"($mon)/LICENSE" $"($mon)/ThirdPartyNotices.txt" $"($stage)/monaco/"
-    }
+    if $ide { stage-monaco $"($stage)/monaco" }
 
     # Name them by content. The fonts first: style.css refers to them.
     let fonts = $"fonts-(dir-hash $"($stage)/fonts")"
     mv $"($stage)/fonts" $"($out)/($fonts)"
     cp web/main.js web/ide.js web/lsp.js web/style.css $"($stage)/app/"
-    if $ide { lessons-json $"tracks/($track.id)/lessons" | save --raw $"($stage)/app/lessons.json" }
+    if $ide { lessons-json $"tracks/($track.id)/lessons" $track | save --raw $"($stage)/app/lessons.json" }
     replace-in $"($stage)/app/style.css" 'url("./fonts/' $"url\(\"../($fonts)/"
     let app = $"app-(dir-hash $"($stage)/app")"
     mv $"($stage)/app" $"($out)/($app)"
@@ -252,4 +263,109 @@ def build-track [root: path, track: record, out: path, image: path, url: string,
         cp $alpine $"($out)/distros/alpine.erofs"
     }
     print $"($track.id): build ($build) in ($out | path relative-to $root): ($names | values | str join ', ')"
+}
+
+# A track on the "wali" runtime (Rust, web/wali.js). Its system is not an
+# erofs image but four inputs from the toolchain build, in `wali`:
+#
+#   runtime/       dist/index.js, dist/worker.js (the runtime), vmlinux.wasm
+#                  (the kernel, found by dist/index.js at ../vmlinux.wasm),
+#                  LICENSE*, SOURCES.md
+#   initramfs.cpio.gz   the guest's root: init, nu, cargo config, vendored crates
+#   rustdisk/      manifest.json and c/<hash>.gz: the toolchain disk in chunks
+#
+# The track's own files (trainer, lessons, shell setup) go in a second,
+# small archive, so a lesson change does not touch the big ones. Every name
+# changes with its content, as for the other tracks; the toolchain's chunks
+# are named by their content already and share one directory across builds.
+def build-wali-track [root: path, track: record, out: path, wali: path, url: string] {
+    let out = ($out | path expand)
+    let wali = ($wali | path expand)
+    for f in ["runtime/dist/index.js" "runtime/dist/worker.js" "runtime/vmlinux.wasm" "initramfs.cpio.gz" "rustdisk/manifest.json"] {
+        if not ($wali | path join $f | path exists) { error make { msg: $"($wali)/($f) missing: the wali inputs (see build-wali-track in scripts/build-site.nu)" } }
+    }
+    let stage = $"($out).stage"
+    rm -rf $out $stage
+    mkdir $out $stage $"($out)/vendor" $"($out)/distros" $"($out)/rustdisk/c"
+    mkdir $"($stage)/ghostty-web" $"($stage)/app"
+    let gw = "node_modules/ghostty-web"
+    cp $"($gw)/dist/ghostty-web.js" $"($gw)/dist/ghostty-vt.wasm" $"($gw)/LICENSE" $"($gw)/dist/__vite-browser-external-2447137e.js" $"($stage)/ghostty-web/"
+    cp -r web/fonts $"($stage)/fonts"
+    stage-monaco $"($stage)/monaco"
+    cp -r $"($wali)/runtime" $"($stage)/wali-runtime"
+
+    let fonts = $"fonts-(dir-hash $"($stage)/fonts")"
+    mv $"($stage)/fonts" $"($out)/($fonts)"
+    cp web/main.js web/ide.js web/lsp.js web/style.css web/wali.js web/course-fs.js $"($stage)/app/"
+    lessons-json $"tracks/($track.id)/lessons" $track | save --raw $"($stage)/app/lessons.json"
+    replace-in $"($stage)/app/style.css" 'url("./fonts/' $"url\(\"../($fonts)/"
+    let app = $"app-(dir-hash $"($stage)/app")"
+    mv $"($stage)/app" $"($out)/($app)"
+    let ghostty = $"vendor/ghostty-web-(dir-hash $"($stage)/ghostty-web")"
+    mv $"($stage)/ghostty-web" $"($out)/($ghostty)"
+    let monaco = $"vendor/monaco-(dir-hash $"($stage)/monaco")"
+    mv $"($stage)/monaco" $"($out)/($monaco)"
+    let runtime = $"vendor/wali-runtime-(dir-hash $"($stage)/wali-runtime")"
+    mv $"($stage)/wali-runtime" $"($out)/($runtime)"
+
+    # The base system, and the track's archive over it.
+    let initramfs = $"distros/initramfs-(open --raw $"($wali)/initramfs.cpio.gz" | hash sha256 | str substring 0..11).cpio.gz"
+    cp $"($wali)/initramfs.cpio.gz" $"($out)/($initramfs)"
+    let t = $"tracks/($track.id)"
+    (node scripts/mk-cpio.mjs $"($stage)/course.cpio"
+        $"($t)/rootfs/opt/training:opt/training"
+        $"($t)/lessons:opt/training/lessons"
+        "tracks/common/rootfs/opt/course:opt/course"
+        $"($t)/rootfs/opt/wali:opt/wali")
+    let course = $"distros/course-(open --raw $"($stage)/course.cpio" | hash sha256 | str substring 0..11).cpio"
+    mv $"($stage)/course.cpio" $"($out)/($course)"
+
+    # The toolchain disk: the chunks its manifest names, and the manifest
+    # under a name of its own.
+    let man = (open $"($wali)/rustdisk/manifest.json")
+    for h in ($man.chunks | where $it != null | uniq) {
+        cp $"($wali)/rustdisk/c/($h).gz" $"($out)/rustdisk/c/"
+    }
+    let manifest = $"rustdisk/manifest-(open --raw $"($wali)/rustdisk/manifest.json" | hash sha256 | str substring 0..11).json"
+    cp $"($wali)/rustdisk/manifest.json" $"($out)/($manifest)"
+    rm -rf $stage
+
+    let names = { app: $app, fonts: $fonts, ghostty: $ghostty, monaco: $monaco, runtime: $runtime, initramfs: $initramfs, course: $course, rustdisk: $manifest }
+    let build = ($names | to json --raw | hash sha256 | str substring 0..11)
+    cp web/index.html web/sw.js LICENSE NOTICE.md $out
+    replace-in $"($out)/sw.js" "const ISOLATE = false;" "const ISOLATE = true;"
+    if $track.site.og_image != null { cp $"tracks/($track.id)/($track.site.og_image)" $"($out)/og-image.jpg" }
+    let html = $"($out)/index.html"
+    let page = ($track | select id layout runtime memory_mib progress_key osc_app state_dir editor | to json --raw | esc-html)
+    let assets = ({ initramfs: $"./($initramfs)", course: $"./($course)", rustdisk: $"./($manifest)" } | to json --raw | esc-html)
+    replace-in $html '<meta name="course-track" content="{}">' ([
+        $'<meta name="course-track" content="($page)">'
+        $'  <meta name="course-wali" content="($assets)">'
+        $'  <meta name="course-monaco" content="./($monaco)/">'
+        $'  <meta name="course-lessons" content="./($app)/lessons.json">'
+    ] | str join "\n")
+    # What the Service Worker keeps: this build's directories and archives
+    # (the toolchain's chunks have a cache of their own, web/wali.js).
+    let keep = ([$app $fonts $ghostty $monaco $runtime] | each {|n| $"($n)/" } | append [$initramfs $course] | str join ",")
+    replace-in $html '<meta name="course-files" content="">' $'<meta name="course-files" content="($keep)">'
+    replace-in $html '<title>Nushell course</title>' $"<title>($track.title | esc-html)</title>"
+    replace-in $html '<span class="title">Nushell course</span>' $'<span class="title">($track.title | esc-html)</span>'
+    replace-in $html 'content="An interactive Nushell course that runs a real Linux and Nushell in your browser tab. No install, no server."' $'content="($track.site.description | esc-html)"'
+    replace-in $html '"./vendor/wali-runtime/dist/index.js"' $'"./($runtime)/dist/index.js"'
+    replace-in $html '"./vendor/ghostty-web/ghostty-web.js"' $'"./($ghostty)/ghostty-web.js"'
+    replace-in $html '"./style.css"' $'"./($app)/style.css"'
+    replace-in $html '"./main.js"' $'"./($app)/main.js"'
+    replace-in $html '<meta name="course-build" content="dev">' $'<meta name="course-build" content="($build)">'
+    { build: $build, ...$names } | to json | save --force $"($out)/build.json"
+
+    if ($url | is-not-empty) {
+        if not ($url =~ '^https?://') { error make { msg: $"--site-url must be an absolute http(s) URL, got ($url)" } }
+        let url = if ($url | str ends-with "/") { $url } else { $"($url)/" }
+        replace-marker $html "social-meta:" (social-meta $url $track.site)
+        replace-marker $html "analytics:" (analytics)
+        print $"social meta tags and page-view counter for ($url)"
+    }
+    let size = (du $out | get 0.physical)
+    let where = (try { $out | path relative-to $root } catch { $out })
+    print $"($track.id): build ($build) in ($where), ($size): ($names | values | str join ', ')"
 }

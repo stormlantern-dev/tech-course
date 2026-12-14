@@ -1,0 +1,27 @@
+# The Rust track: lesson pane, Monaco editor and a Nushell terminal over
+# the real Rust toolchain (cargo, rustc, clippy, rustfmt) in the guest.
+# It runs on another kernel than the other tracks (runtime "wali",
+# web/wali.js): Linux compiled to wasm, where every program, the toolchain
+# included, is a wasm32 module (NOTES.md, "Rust").
+{
+  id: "rust"
+  title: "Rust course"
+  layout: "ide"
+  runtime: "wali"
+  # rustc's peak on the serde lesson is well under 1 GiB; 2 GiB leaves
+  # room for cargo running it and a test binary next to it.
+  memory_mib: 2048
+  progress_key: "lessons/rust/progress"
+  osc_app: "rust-course"
+  state_dir: ".local/share/rust-course"
+  editor: { language: "rust", format: "cargo fmt", format_label: "cargo fmt", insert_spaces: true, lsp: "none", run: "cargo run" }
+  site: {
+    welcome: "Welcome to the Rust course!"
+    description: "An interactive Rust course with the real Rust toolchain running in your browser tab: an editor, cargo run and cargo test. No install, no server."
+    og_title: "Learn Rust in your browser"
+    og_description: "An interactive Rust course: an editor and the real Rust toolchain (cargo, rustc) running in your browser tab, compiled to WebAssembly. No install, no server."
+    og_alt: "Link card: \"Learn Rust in your browser\" and blog.stormlantern.nl/lessons/rust, beside the course editor with a small Rust program that sends results over a channel from threads, and the terminal below it showing cargo run and its three lines of output, on the teal storm picture of the Stormlantern blog."
+    og_image: "og-image.jpg"
+    url: "https://blog.stormlantern.nl/lessons/rust/"
+  }
+}

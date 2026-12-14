@@ -1,0 +1,7 @@
+{
+  title: "Structs, enums and match"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "In `area`, `match self { Shape::Circle { radius } => std::f64::consts::PI * radius * radius, Shape::Rectangle { width, height } => width * height }`. `Counter::new` returns `Counter { count: 0 }`; `increment` takes `&mut self` and does `self.count += 1`."
+  check: { kind: "test" }
+}

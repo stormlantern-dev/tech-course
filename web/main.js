@@ -1,6 +1,8 @@
 // Boots a course track: ghostty-web draws the terminal, unkernel runs
 // Linux in WebAssembly, and Nushell runs on a pty in that Linux. Tracks with
-// the "ide" layout (Go) add a lesson pane and an editor (ide.js).
+// the "ide" layout (Go, Rust) add a lesson pane and an editor (ide.js).
+// The Rust track (runtime: "wali") boots another kernel instead (wali.js),
+// with Nushell on its console.
 //
 // keypress → ghostty-web → pty.write() → unkernel (kernel worker) → nu
 // nu → pty.output → term.write() → ghostty-web renders
@@ -11,7 +13,7 @@
 //   ?worker=0     run the kernel on the page's thread instead of a worker
 //   ?mem=MiB      guest memory (default: the track's, track.nuon)
 import { init, Terminal, FitAddon } from "ghostty-web";
-import { checkSupport, createKernel } from "unkernel";
+// unkernel (or, for runtime "wali", wali.js) is imported when it is needed.
 
 const params = new URLSearchParams(location.search);
 // The track this page is (index.html, filled in by scripts/build-site.nu
@@ -526,13 +528,44 @@ function showProblem(title, lines) {
   status("not supported", "error");
 }
 
+// The wali runtime needs SharedArrayBuffer, so a cross-origin isolated
+// page. On GitHub Pages only the Service Worker can add the headers for
+// that (sw.js), and it does so only for a page it serves: on a first visit
+// the page is not served by it yet, so reload once it is in control.
+async function waliSupport() {
+  if (globalThis.crossOriginIsolated) return { ok: true };
+  const sw = navigator.serviceWorker;
+  if (sw && new URLSearchParams(location.search).get("sw") !== "0") {
+    // Once only: a page the worker still does not isolate must not reload forever.
+    const session = (() => { try { return sessionStorage; } catch { return null; } })();
+    const reloaded = !session || session.getItem("course-coi-reload");
+    if (!reloaded) {
+      if (!sw.controller) await Promise.race([new Promise((r) => sw.addEventListener("controllerchange", r, { once: true })), new Promise((r) => setTimeout(r, 4000))]);
+      if (sw.controller) {
+        session.setItem("course-coi-reload", "1");
+        location.reload();
+        await new Promise(() => {});
+      }
+    }
+  }
+  return {
+    ok: false,
+    problems: [
+      "The page is not cross-origin isolated, so SharedArrayBuffer is not available.",
+      sw ? "Its Service Worker could not take control (a private window, or Service Workers are blocked)." : "This browser has no Service Workers, which add the headers for that.",
+    ],
+  };
+}
+
 async function main() {
-  const support = await checkSupport();
+  const wali = TRACK.runtime === "wali";
+  const support = wali ? await waliSupport() : await (await import("unkernel")).checkSupport();
   metrics.support = support;
   if (!support.ok) {
     showProblem("Your browser cannot run this course", support.problems ?? ["unknown reason"]);
     return;
   }
+  if (wali) try { sessionStorage.removeItem("course-coi-reload"); } catch {}
 
   await init();
   mark("ghosttyReady");
@@ -576,7 +609,10 @@ async function main() {
   // shows no keyboard, but Android brings it up on the next touch.
   if (!matchMedia("(pointer: coarse)").matches) term.focus();
   term.write("\x1b[38;2;203;166;247mBooting Linux in your browser…\x1b[0m\r\n");
+  window.__term = term;
+  if (wali) return mainWali(term, fit, keys);
 
+  const { createKernel } = await import("unkernel");
   status("loading the kernel…");
   const vm = await createKernel({
     distro: new URL(DISTRO, location.href).href,
@@ -634,6 +670,12 @@ async function main() {
   });
   mark("shellSpawned");
 
+  connect(term, fit, keys, pty, ide, saved);
+}
+
+// The shell's pty to the terminal and the IDE, for both runtimes.
+function connect(term, fit, keys, pty, ide, saved) {
+  window.__pty = pty;
   ide?.attach(pty);
   let first = true;
   const decoder = new TextDecoder();
@@ -654,7 +696,10 @@ async function main() {
           }
           const shown = filter(chunk);
           if (shown.length) term.write(shown);
-          if (ide) ide.output(decoder.decode(shown, { stream: true }));
+          const text = ide || window.__capture !== undefined ? decoder.decode(shown, { stream: true }) : "";
+          if (ide) ide.output(text);
+          // For test drivers: set window.__capture = "" to collect the output.
+          if (window.__capture !== undefined) window.__capture = (window.__capture + text).slice(-2000000);
         },
       }),
     )
@@ -663,6 +708,8 @@ async function main() {
   term.onData((data) => pty.write(keys ? keys.apply(data) : data));
   term.onResize(({ cols, rows }) => pty.resize(cols, rows));
   installFit(term, fit, document.getElementById("terminal"));
+  // A resize while the machine was starting did not reach it.
+  pty.resize(term.cols, term.rows);
   ide?.start(saved);
 
   pty.ended.then(
@@ -672,6 +719,44 @@ async function main() {
     },
     (e) => status(`error: ${e.message}`, "error"),
   );
+}
+
+// The Rust track: the wali machine (wali.js), ~/course a CourseFS on this
+// page, and Nushell on the machine's console.
+async function mainWali(term, fit, keys) {
+  const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content;
+  const assets = JSON.parse(meta("course-wali") || "{}");
+  const [{ bootWali }, { CourseFS }] = await Promise.all([import("./wali.js"), import("./course-fs.js")]);
+  const filesKey = `${TRACK.progress_key.replace(/\/progress$/, "")}/files`;
+  const courseFs = new CourseFS({ storageKey: filesKey });
+  window.__courseFs = courseFs;
+  // Saved progress back where the trainer looks (COURSE_STATE is
+  // ~/course/.state, which CourseFS does not keep itself).
+  const saved = loadProgress();
+  if (saved && (saved.passed.length || saved.current)) {
+    courseFs.writeFile(".state/progress.json", JSON.stringify(saved));
+    metrics.progressRestored = saved;
+  }
+  status("loading the editor…");
+  const { setupIde } = await import("./ide.js");
+  const ide = await setupIde({
+    courseFs,
+    track: TRACK,
+    monacoBase: new URL(meta("course-monaco") ?? "./vendor/monaco/", location.href),
+    lessonsUrl: new URL(meta("course-lessons") ?? "./lessons.json", location.href),
+    status,
+    mark,
+  });
+  window.__ide = ide;
+  // The lesson pane and editor took room from the terminal: measure it
+  // again, so the guest starts with the size it really has.
+  fit.fit();
+  const pty = await bootWali({ assets, courseFs, cols: term.cols, rows: term.rows, memoryMiB: MEM, status, mark });
+  window.__machine = pty.machine;
+  metrics.disk = pty.disk.stats;
+  connect(term, fit, keys, pty, ide, saved);
+  // The rest of the toolchain into Cache Storage, once the shell runs.
+  if (params.get("prefetch") !== "0") setTimeout(() => pty.disk.prefetch(), 3000);
 }
 
 // Errors that mean this page's files and the server's no longer match:

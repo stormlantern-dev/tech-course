@@ -1,0 +1,7 @@
+{
+  title: "Option, Result and ?"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`parse_age`: `let n: u32 = s.trim().parse().map_err(|_| format!(\"not a number: {s}\"))?;` then `if n > 150 { return Err(...) }` and `Ok(n)`. `oldest`: `ages.iter().copied().max()`. `total_age`: a `for` loop that adds `parse_age(s)?` to a sum."
+  check: { kind: "test" }
+}

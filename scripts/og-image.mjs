@@ -3,6 +3,7 @@
 //
 //   nu scripts/build-site.nu --track nushell && node scripts/og-image.mjs --track nushell
 //   nu scripts/build-site.nu --track go && node scripts/og-image.mjs --track go
+//   nu scripts/build-site.nu --track rust && node scripts/og-image.mjs --track rust
 //
 // 1. Boots the built site (dist/<track>/) in Chromium at 2x and screenshots
 //    the course doing something real: tracks/<track>/og/shot.png (not
@@ -11,6 +12,7 @@
 //      rows.
 //    - go: a small goroutine program in the editor, run with the lesson's
 //      Run button; the editor and the terminal's used rows.
+//    - rust: the same program with threads and a channel, run with cargo.
 // 2. Renders tracks/<track>/og/card.html (text, the blog's storm image as
 //    background, the screenshot in a window) to tracks/<track>/og-image.jpg.
 // 3. Saves review copies: build/og-<track>-1200.jpg and
@@ -23,8 +25,8 @@ import { chromium } from "playwright-core";
 
 const args = process.argv.slice(2);
 const track = args.includes("--track") ? args[args.indexOf("--track") + 1] : undefined;
-if (!["nushell", "go"].includes(track)) {
-  console.error("usage: node scripts/og-image.mjs --track nushell|go");
+if (!["nushell", "go", "rust"].includes(track)) {
+  console.error("usage: node scripts/og-image.mjs --track nushell|go|rust");
   process.exit(2);
 }
 
@@ -43,6 +45,23 @@ func main() {
 	for range 3 {
 		fmt.Println(<-results)
 	}
+}
+`;
+
+// Rust: the same, with threads and a channel.
+const RUST_PROGRAM = `use std::sync::mpsc;
+use std::thread;
+
+fn main() {
+    let (tx, rx) = mpsc::channel();
+    for svc in ["api", "web", "worker"] {
+        let tx = tx.clone();
+        thread::spawn(move || tx.send(format!("{svc} is healthy")).unwrap());
+    }
+    drop(tx);
+    for msg in rx {
+        println!("{msg}");
+    }
 }
 `;
 
@@ -95,13 +114,14 @@ async function shootNushell() {
   await page.close();
 }
 
-// The editor and terminal of the Go track, after a Run.
-async function shootGo() {
+// The editor and terminal of an IDE track (Go, Rust), after a Run.
+async function shootGo(program) {
   const page = await browser.newPage({ viewport: { width: 1000, height: 560 }, deviceScaleFactor: 2 });
   await page.goto(`http://localhost:${port}/`);
-  await page.waitForFunction(() => window.__editor, null, { timeout: 90000 });
+  // Rust: the first visit reloads once (the Service Worker isolates the page).
+  await page.waitForFunction(() => window.__editor?.getModel(), null, { timeout: 90000 });
   await waitPrompt(page, 90000);
-  await page.evaluate((code) => window.__editor.setValue(code), GO_PROGRAM);
+  await page.evaluate((code) => window.__editor.setValue(code), program);
   await clearTerminal(page);
   await page.click("#btn-run");
   // go run has printed its three lines and the prompt is back.
@@ -117,7 +137,7 @@ async function shootGo() {
 
 try {
   // 1. The screenshot.
-  await (track === "go" ? shootGo() : shootNushell());
+  await (track === "go" ? shootGo(GO_PROGRAM) : track === "rust" ? shootGo(RUST_PROGRAM) : shootNushell());
 
   // 2. The card.
   const card = await browser.newPage({ viewport: { width: 1200, height: 630 }, deviceScaleFactor: 1 });

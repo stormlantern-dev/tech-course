@@ -143,3 +143,80 @@ jobs:
               || gh release view "$GITHUB_REF_NAME" >/dev/null
           fi
           gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber
+
+  # The Rust track: no image build here. Its system (runtime, kernel,
+  # initramfs, toolchain disk) comes from the toolchain build as one
+  # archive pinned in image/pins.nuon (wali); scripts/wali-inputs.nu
+  # fetches and checks it. Until that archive is published (wali.url is
+  # null), this job only says so.
+  rust-site:
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      NU_VERSION: "0.117.0"
+      NU_ARCH: x86_64
+      NU_SHA256: "2b808786d44af41170a29f8b9a15b5113bb6ea5dda9221098eca932f8a149924"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install Nushell (pinned)
+        run: |
+          curl -fsSL -o nu.tar.gz "https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-${NU_ARCH}-unknown-linux-musl.tar.gz"
+          echo "${NU_SHA256}  nu.tar.gz" | sha256sum -c -
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf nu.tar.gz -C "$HOME/.local/bin" --strip-components=1 "nu-${NU_VERSION}-${NU_ARCH}-unknown-linux-musl/nu"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Are the system inputs published?
+        id: pin
+        run: |
+          if [ "$(nu -c 'open image/pins.nuon | get wali.url | is-empty')" = "true" ]; then
+            echo "::notice::image/pins.nuon has no wali.url yet: the Rust track is not built"
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - run: npm ci
+        if: steps.pin.outputs.ready == 'true'
+
+      - name: Fetch the system inputs (pinned)
+        if: steps.pin.outputs.ready == 'true'
+        run: nu scripts/wali-inputs.nu fetch
+
+      - name: Build the site (link preview tags for where the blog serves it)
+        if: steps.pin.outputs.ready == 'true'
+        run: nu scripts/build-site.nu --track rust --site-url-from-track
+
+      - name: Drive every lesson in a browser
+        if: steps.pin.outputs.ready == 'true'
+        run: node tests/rust.mjs --exe "$(command -v google-chrome || command -v chromium)"
+
+      - name: Pack dist/rust/ (reproducible archive)
+        if: steps.pin.outputs.ready == 'true'
+        env:
+          ASSET: rust-course-site.tar.gz
+        run: |
+          tar --sort=name --mtime='@1796342400' --owner=0 --group=0 --numeric-owner \
+            -C dist/rust -cf - . | gzip -n -9 > "$ASSET"
+          sha256sum "$ASSET" > "$ASSET.sha256"
+          cat "$ASSET.sha256"
+
+      - name: Attach to the release
+        if: steps.pin.outputs.ready == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: rust-course-site.tar.gz
+        run: |
+          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
+              --notes "Static sites of the course tracks. Unpack <track>-course-site.tar.gz into any directory of a static host (e.g. the blog's lessons/<track>/); check it against <track>-course-site.tar.gz.sha256." \
+              || gh release view "$GITHUB_REF_NAME" >/dev/null
+          fi
+          gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber

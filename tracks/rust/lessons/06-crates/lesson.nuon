@@ -1,0 +1,6 @@
+{
+  title: "Crates: rolling dice with rand"
+  files: ["Cargo.toml", "src/lib.rs", "src/main.rs"]
+  hint: "Type `cargo add rand` in the terminal (or add `rand = \"0.10\"` under `[dependencies]` in Cargo.toml). Then `roll_die` is `rand::random_range(1..=6)`, and `roll_many` is `(0..n).map(|_| roll_die()).collect()`."
+  check: { kind: "test" }
+}
