@@ -71,9 +71,8 @@
   # toolchain disk, from the toolchain build (scripts/wali-inputs.nu packs
   # build/wali/ into this archive; build-wali-track in build-site.nu says
   # what is in it). CI fetches it instead of building the toolchain.
-  # url stays null until the archive is published as a release asset.
   wali: {
-    url: null
+    url: "https://github.com/stormlantern-dev/tech-course/releases/download/wali-inputs-63b53cf7/wali-inputs.tar.gz"
     sha256: "63b53cf75007ac351cbd36fcc808e56f5e55734b76858e8e65d2b35ec485cabc"
     size: 155068319
   }
