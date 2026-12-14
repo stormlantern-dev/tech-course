@@ -2233,3 +2233,24 @@ Not done yet, all for publishing:
 - The wali archive as a release asset, its URL in the pin.
 - A release tag here, then the blog's `lessons.json` and the Learning tab.
 - Not tried: Safari (no Safari here), phones (2 GiB guest memory).
+
+### Our own kernel build (2026-12-14)
+
+`vmlinux.wasm` is no longer LinuxOnTab's binary. We build it from the same
+commit (kilian-ai/linux `f11cdab8`, unchanged, `linuxontab_defconfig`) in a
+container with Debian trixie's clang/lld 19.1.7 and wabt
+(`tools/kernel/build.sh` in the toolchain build directory). The build is
+reproducible: a clean build of a fresh clone gives the same bytes. Compared
+with LinuxOnTab's binary, every section has the same size and the same
+types, imports, functions and names; only the version banner (compiler and
+build host) and the data addresses after it differ. The binary names its
+source in a `.wali.source` section. `tests/rust.mjs` passes with it in
+Chromium (all lessons) and Firefox (lessons 1 and 7), with the same times.
+The wali inputs archive is repacked with it (new sha256 in the pin).
+
+Dependabot (2026-12-14): version updates weekly (Monday; minor and patch
+grouped, majors separate) for npm and the actions here; security updates
+switched on. Not covered: `image/pins.nuon` (Nushell, Go, the Debian
+image digest), the Rust toolchain, and the lesson crates. Those must not
+be bumped in `Cargo.toml` anyway: the crates are vendored on the toolchain
+disk.
