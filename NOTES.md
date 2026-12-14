@@ -598,6 +598,563 @@ Not verified: GitHub Pages itself (the worker needs HTTPS there, which
 Pages has), Safari, storage pressure (the browser may evict the cache; the
 next visit then downloads again), two tabs of different builds at once.
 
+## Rust on LinuxOnTab 2.0 (2026-12-12, in progress)
+
+**Plan (decided 2026-12-12):** build our own Rust toolchain (rustc with
+LLVM, cargo, rust-lld, a sysroot with libtest) for `wasm32-wali-linux-musl`
+and run it on LinuxOnTab 2.0. The unkernel measurements below are the
+comparison baseline, not the plan.
+
+The question was whether a Rust track can run like the Go track, but on
+LinuxOnTab, with rustc and cargo (and ideally rust-analyzer) compiled to
+wasm against a musl userland. Measured on the machine above (16 threads,
+load average 3–4 from other work, so single runs show the order of
+magnitude, not a benchmark), 2026-12-12. Nothing here was built into the
+course.
+
+**Answer: not on LinuxOnTab as it is today.** Its published Rust
+toolchain compiles, but cannot run any child process, so it can neither
+link a program nor be driven by cargo, and it has no `libtest`. The
+official Rust toolchain on unkernel, the kernel the course already uses,
+does all of it: `cargo run`, `cargo test`, clippy, rustfmt and
+rust-analyzer.
+
+### Why spawning fails, and a fix that works (2026-12-12)
+
+Read from the kernel (`kilian-ai/linux`, branch `wasm-linuxontab-7.1`,
+`arch/wasm/kernel/fork.c`) and the runtime's worker
+(`next.linuxontab.com/linux-dist-7.1/dist/worker.js`, its WALI bridge
+`src/lot/wali-bridge.js`), then tested in the live runtime:
+
+- The kernel's `clone` refuses a copy (no `CLONE_VM`) with `-EOPNOTSUPP`
+  when another task shares the address space (`mm_users > 1`): it cannot
+  snapshot wasm memory while other workers run. A `CLONE_VM` clone is
+  allowed: the child runs on a new worker sharing the memory.
+- wali-musl's `posix_spawn` clones with `CLONE_VM|CLONE_VFORK|SIGCHLD`,
+  and Rust std uses `posix_spawn` on this target (cargo's spawns showed
+  up as such). The worker strips `CLONE_VM` from that clone when the
+  module is asyncified and does not export `__lot_clone_sets_sp`, which
+  turns it into a copy. Traced with `WALI_DEBUG=1`: cargo's spawns
+  succeeded (pids 191–197) while it had no other thread alive, and the
+  one made while thread 198 ran returned -95. So the published `cargo.wasm`
+  is asyncified, and it fails exactly when it is multi-threaded, which
+  rustc always is (the compiler runs on a second thread).
+- **So asyncify does not help rustc or cargo; it is what breaks them.**
+  A non-asyncified module keeps `CLONE_VM`. But the bridge's `__clone`
+  ignores the stack argument, and the child's fresh instance starts with
+  the module's initial `__stack_pointer` and `__tls_base`. That is the main
+  thread's stack (the target links with `--stack-first`) and the main
+  thread's TLS, both still in use.
+- **The fix, in the libc:** wali-musl's `__clone` becomes a C wrapper
+  (`src/thread/wasm32/clone.c`, `__wali_clone_entry.s`) that puts the
+  stack pointer and the caller's TLS base on the child stack. Its entry
+  point installs both before any C code runs, as tombl's musl
+  `clone.c` does, and exports `__lot_clone_sets_sp` so the worker keeps
+  `CLONE_VM` even for an asyncified module. (Branch `lot-clone-sp` of a
+  local wali-musl clone at WALI's pinned 243ec00; not published.)
+- **Test, live LinuxOnTab 2.0** (headless Chromium): a Rust program built
+  on the host with nightly 1.102.0 (`cb1dc3302`, 2026-12-11),
+  `-Zbuild-std=std,panic_abort --target wasm32-wali-linux-musl`, against
+  that libc, WALI's prebuilt `libclang_rt.builtins` (LLVM 23) and an
+  empty `libunwind`, linked with `--import-memory --export-table`. Not
+  asyncified, 583,601 bytes, pushed into the guest as base64 over the
+  terminal (SHA-256 checked). `Command::new("/bin/echo")…current_dir("/tmp")
+  .output()` three times each, all with exit status 0 and the child's
+  output captured: single-threaded, from the main thread while a second
+  thread sleeps in a loop, and from a spawned thread. `sh -c "exit 7"`
+  gave `Some(7)`. Each run took 0.8 s.
+- **libtest works.** The same crate with two `#[test]`s (one failing on
+  purpose), built with `-Zbuild-std=std,panic_abort,test` and cargo's
+  `-Zpanic-abort-tests` (needed: without it cargo builds the test harness
+  with `panic=unwind` and links two `std`s). 964,031 bytes, not
+  asyncified. In the live guest: `test t::ok ... ok`, `test t::fails ...
+  FAILED` with the panic message and `left: 4` / `right: 5`, `test result:
+  FAILED. 1 passed; 1 failed`, in 0.5 s. With `panic=abort`, libtest runs
+  every test as a child process of itself, so this spawns too.
+- **Open risk:** a thread that busy-spins without system calls
+  (`while !flag { spin_loop() }`) crashed the headless tab, with or
+  without spawning. Not investigated yet. Whether a compute-bound compiler
+  thread does the same is the next thing to find out.
+
+### Building the toolchain (approved 2026-12-12, in progress)
+
+What the guest toolchain needs, all for `wasm32-wali-linux-musl`, none
+of it asyncified, linked against the patched wali-musl:
+
+1. **LLVM with lld**, cross-compiled with the host clang 23 (WALI pins
+   LLVM 23.1.4) against wali-musl and a libc++/libc++abi built for it
+   (WALI's Makefile has a `libcxx` recipe). Only the WebAssembly backend,
+   static, no exceptions. This also gives `rust-lld`.
+2. **rustc**, from the nightly source tarball (272 MB, LLVM included),
+   with bootstrap's `host = ["wasm32-wali-linux-musl"]` and that LLVM.
+   Expected work: the target has no dylibs, so `rustc_driver` must be
+   linked statically into one module (LinuxOnTab's `rustc.real.wasm`
+   shows it can be done; their patches are not public). Proc macros
+   cannot load in the guest (no `dlopen`), which is fine for std-only
+   lessons.
+3. **The target sysroot**: std, panic_abort and test, already shown
+   above.
+4. **cargo**, with its C dependencies (libgit2, curl, zlib, sqlite,
+   OpenSSL or rustls) through `cc` and the same clang. The course needs
+   no registry, so network features can go if they get in the way.
+5. Then rustfmt, clippy and rust-analyzer.
+
+Cost estimate (not measured): several hours of machine time for the first
+LLVM and rustc builds on this 16-thread machine, plus rebuilds while
+porting, and 30–50 GB of build directories, against 50 GB free on
+`/home`. Downloads: only the Rust source tarball (272 MB); nightly and
+rust-src are already installed.
+
+### Build log (2026-12-12)
+
+Approved: build on `/mnt/games2/rust-wali-build`, not `/home`. That disk is
+a SATA SSD (Crucial MX500, `ROTA 0`, btrfs with zstd:1) with 1.8 TB free.
+Source, build dirs, `CARGO_HOME`, `CARGO_TARGET_DIR`, `TMPDIR` and caches
+all live there (`env.sh`). `/` stayed at 49–50 GB free through the first
+LLVM build (checked with `df -B1` before and during).
+
+- **Source**: `rustc-nightly-src.tar.xz` for 1.102.0-nightly (cb1dc3302
+  2026-12-11), SHA-256 checked, 4.3 GB unpacked. It is the same commit as
+  the installed nightly, so that nightly can build this source directly
+  (a local rebuild, no `--cfg bootstrap`).
+- **musl**: the patched wali-musl (clone fix above), installed to
+  `sysroot/`. Two header fixes were needed for C++:
+  - `pthread_t` in C++ was `unsigned long`. On this target `long` is 64
+    bits (WALI matches the x86-64 syscall ABI), while in C it is a 32-bit
+    pointer. libc++ then called `pthread_self` and `pthread_join` with the
+    wrong wasm signature (wasm-ld: "function signature mismatch", i64
+    against i32). Fix: `unsigned _Addr` in `include/alltypes.h.in`.
+  - `uint64_t` was `unsigned long`, but clang's `__UINT64_TYPE__` and
+    musl's own `UINT64_C` are `unsigned long long`, so LLVM's
+    `std::max(UINT64_C(1), x)` did not compile. Fix: `_Int64` is
+    `long long` in `arch/wasm32/bits/alltypes.h.in`. Same size and same
+    C ABI.
+- **libc++/libc++abi**: built from the tarball's `llvm-project/runtimes`
+  with host clang 23, static, threads on, no exceptions and no
+  libunwind, because Rust's wali target is `panic=abort`. 6 s with 16
+  threads. A threaded C++ test program links cleanly.
+- **LLVM + lld**: cross-built with CMake/Ninja (WebAssembly backend
+  only, static, Release, no EH/RTTI, threads on). CMake needed
+  `LLVM_TARGET_ARCH=wasm32` and `CMAKE_BUILD_WITH_INSTALL_RPATH=ON`.
+- **rustc plan**: not x.py's cross-host flow, which expects a
+  `rustc_driver` dylib. Instead, `cargo build -p rustc-main --target
+  wasm32-wali-linux-musl -Zbuild-std` in the source tree, with the env
+  vars bootstrap would set (`CFG_RELEASE`, `CFG_VERSION`, ...). It uses
+  the vendored crates and the cross LLVM (`LLVM_CONFIG`, `LLVM_USE_LIBCXX`).
+  `rustc_driver` is patched from `dylib` to `rlib`.
+
+#### LLVM, lld and rustc built and running in the guest (2026-12-12)
+
+All builds on `/mnt/games2/rust-wali-build`; local patches are listed in
+`PATCHES.md` there.
+
+- **LLVM 23.1.7 + lld** (the Rust fork in the tarball): about 2,360 ninja
+  steps, around 4 min wall time with 15 jobs once the headers were right.
+  lld is 63 MB (45 MB stripped). It imports only `env.memory` and `wali.*`,
+  is not asyncified, and exports `__lot_clone_sets_sp`.
+- **Getting files into the guest**: Playwright serves LinuxOnTab's
+  `initramfs.cpio` with a second cpio appended. Its `init` copies
+  `/payload` to a tmpfs at `/opt/wali` before `switch_root`. Over 100 MB,
+  `route.fulfill` breaks the DevTools pipe (100 MB message cap), so the
+  route answers 302 to a local HTTP server. That needs Chromium's local
+  network checks off in this headless test browser only. Boot with a
+  226 MB initramfs: 7 s.
+- **lld in the guest**: `--version` 0.6 s; links a C hello in 1.3 s and a
+  threaded C++ program in 1.2 s; both run.
+- **rustc** (`cargo build -p rustc-main` for the wasm host, 1 min 50 s to
+  2 min 20 s per rebuild with 14 jobs): 130 MB, 103 MB stripped. Needed:
+  - `rustc_driver` as an rlib.
+  - Vendored fixes for wasm32 in `linux-raw-sys`, `object` and `rustix`.
+  - `WASM_MUSL_SYSROOT` for cc-rs.
+  - Unwind stubs.
+  - A sysroot fallback: rustc finds its sysroot with `dladdr`, which a
+    static binary doesn't have, so it now falls back to `current_exe`.
+  - A **std fix for spawning**: when a command changes `PATH` and the
+    program is a bare name, std skips `posix_spawn` and forks. This
+    kernel refuses fork in a multithreaded process (`EOPNOTSUPP`, os
+    error 95, "could not exec the linker `rust-lld`"). The patched std
+    (a copy of rust-src, used through `__CARGO_TESTS_ONLY_SRC_ROOT`) looks
+    the program up in the child's `PATH` and still uses `posix_spawn`.
+    It is used for both rustc and the target std.
+- **Guest sysroot** `/opt/wali/rust`: `bin/rustc`;
+  `lib/rustlib/wasm32-wali-linux-musl/lib` with std, panic_abort and test
+  (rlib plus `.rmeta`: the newer cargo splits metadata out); `self-contained/`
+  with crt1-command.o, libc.a, wali_rt.o and builtins; `bin/rust-lld`, a
+  shell wrapper around lld that adds `--import-memory` and the other
+  flags LinuxOnTab needs.
+- **Measured in the guest** (LinuxOnTab 2.0, headless Chromium, mem 2048):
+  - `rustc -vV`: 0.8 s.
+  - `rustc hello.rs` (compile and link), then run: 2.6 s.
+  - `rustc --test -Zpanic-abort-tests t.rs`: 2.8 s.
+  - Running the test binary: 0.5 s, "1 passed; 1 failed" (left 4, right
+    5), exit 101.
+- The busy-spin tab crash did not reproduce in these runs: rustc's
+  codegen threads ran without trouble.
+
+#### cargo built and running in the guest (2026-12-12)
+
+- **Build**: `cargo build --bin cargo -Zbuild-std` for the wasm host, with
+  `vendored-libgit2,curl/static-curl`. TLS, SSH and HTTP/2 are dropped (in
+  cargo's `Cargo.toml`, plus `default-features = false` for curl in
+  `git2-curl`), so the only C code is curl without TLS, libgit2, zlib
+  and sqlite. 28 MB, 23 MB stripped. 33 s from clean deps.
+- **Fixes needed** (all in `PATCHES.md`):
+  - `rustix` 1.0/1.1 (same as for rustc).
+  - `is_executable` and `filetime` chose their wasm stubs over the unix
+    code (this target is both `wasm` and `unix`). `filetime` panicked
+    with "not implemented" on the first `cargo run`.
+  - `gix-pack` gated `gix-tempfile` off on wasm32.
+  - git2's `cred` feature.
+  - **jobserver**: it hands its pipe to children through `pre_exec`. That
+    forces std onto the fork path, and fork fails here with
+    `EOPNOTSUPP`. A named fifo was the next idea, but LinuxOnTab's bridge
+    has no `mknodat`: about 115 syscalls are mapped, and every other
+    `wali.SYS_*` returns ENOSYS, "unbridged" in the WALI debug log. On
+    wasm the jobserver pipe is now made without `O_CLOEXEC` and
+    `configure()` does nothing.
+  - wali-musl `mknod` uses `SYS_mknodat` (the kernel has the asm-generic
+    table).
+  - A wali-musl debug `printf` on detached thread exit went to stdout.
+    It is removed.
+- **Cargo config the guest needs** (`~/.cargo/config.toml`): `[unstable]
+  panic-abort-tests = true` plus `panic = "abort"` in `profile.dev` and
+  `profile.release`. Without the profile setting cargo does not pass
+  `-Zpanic-abort-tests`. The harness then runs tests in one process and
+  the first failing test aborts it (SIGABRT).
+- **Measured in the guest** (LinuxOnTab 2.0, headless Chromium, mem 2048,
+  `/opt/wali` on tmpfs):
+
+  | step | time |
+  |---|---|
+  | `cargo -V` | 0.7 s |
+  | `cargo new hello` (with git init through libgit2) | 1.0–1.1 s |
+  | `cargo run`, first build | 4.2 s (cargo reports 3.4 s compile) |
+  | `cargo run`, nothing changed | 0.9 s |
+  | `cargo test`, first build, one passing and one failing test | 5.7 s (4.8 s compile); "1 passed; 1 failed", left 4 / right 5 |
+  | `cargo test` again | 1.2 s |
+  | `cargo run` after editing `main.rs` | 2.7 s |
+
+- Not yet: rustfmt, clippy, rust-analyzer. The Nushell wasm32 port is
+  noted, not started. Registry and git dependencies are untested, and
+  proc macros cannot load here (no dlopen).
+
+#### rustfmt, clippy and rust-analyzer in the guest (2026-12-12)
+
+- **Build**: rustfmt and clippy are members of the compiler workspace and
+  use `#![feature(rustc_private)]`. They are built with the same cargo
+  invocation as rustc (same target dir, so the same std and compiler rlibs),
+  plus a `RUSTC_WRAPPER` that adds the compiler's rlibs as `-L crate=` (newest
+  `rustc_*` and `thin_vec`) and `-L dependency=` (all of them, plus the host
+  proc-macro `.so`s). rust-analyzer is its own workspace, built like cargo.
+  Sizes stripped: rustfmt 8.4 MB, cargo-fmt 1 MB, clippy-driver 108 MB (it
+  is a whole rustc), cargo-clippy 1.2 MB, rust-analyzer 28 MB. Each builds in
+  10–90 s on top of the rustc build.
+- **Fixes needed**: mio's wasm `compile_error!` (it has a working epoll
+  backend for this unix target); rust-analyzer's `stdx` disables processes on
+  every wasm32 target. rust-analyzer also needs the std source in
+  `lib/rustlib/src/rust/library`, including `coretests`/`alloctests` (members
+  of the library workspace, or `cargo metadata` on it fails): 77 MB.
+- **Measured** (same setup as above):
+
+  | step | time |
+  |---|---|
+  | `cargo fmt` on a badly formatted `main.rs` | 1.3 s |
+  | `cargo clippy`, first run (3 lints reported) | 3.9 s |
+  | `cargo clippy`, nothing changed / after `touch` | 1.2 s / 2.0 s |
+  | `rust-analyzer diagnostics .` (finds E0308 and E0425) | 7.6 s |
+  | `rust-analyzer analysis-stats .`, first / second run | 17.3 s / 13.1 s |
+  | LSP: first hover with a result, from process start | 27 s |
+
+- **Heap corruption: a LinuxOnTab bug, worked around in musl.**
+  rust-analyzer first panicked at random places, then trapped in musl's
+  `a_crash` inside `realloc`. A plain Rust stress test reproduces it with no
+  threads at all, as soon as buffers grow past musl's mmap threshold (`0 3000
+  20`: corrupt; small buffers on 8 threads: clean). A syscall trace replayed
+  offline shows no overlapping mappings. The corrupted buffer had just been
+  moved by `mremap` from `0x801d0000`: the bridge's `SYS_mremap` copies with
+  `u8().copyWithin(b, i32(old), ...)`. Above 2 GiB, `i32(old)` is negative and
+  `copyWithin` counts it from the end of the buffer. Work-around: wali-musl's
+  `realloc` never uses `mremap` on wasm (malloc + copy + free). After that,
+  the stress test and `analysis-stats` pass. Everything is relinked against
+  this libc.
+- **rust-analyzer aborted on cancellation; fixed with wasm unwinding.**
+  salsa cancels stale queries by unwinding (`Cancelled` via
+  `resume_unwind`). This target defaults to `panic=abort`, so the first edit
+  that arrived during a query killed the server (a burst of edit+hover after
+  indexing: 2 answers, then SIGABRT). std's `unwind` crate has a wasm shim on
+  the native `throw` instruction, but this target is `unix` and got the
+  libunwind branch (our stub). Patched to take the wasm shim and define the
+  `__cpp_exception` tag; then `-C panic=unwind -C
+  target-feature=+exception-handling -Zbuild-std=std,panic_unwind` works in
+  LinuxOnTab (Chromium's wasm exceptions): `catch_unwind`, `resume_unwind`
+  with a custom payload, Drop during unwinding, a thread panic through
+  `join()`. rust-analyzer built that way: the same burst gives 4 answers and
+  4 clean `ContentModified` cancellations, then a normal shutdown (exit 0).
+  First hover with a result: 27 s after start, mostly loading the sysroot.
+  The rest of the toolchain could move to unwinding too (tests without
+  `panic-abort-tests`, panicking proc macros as compile errors); not done yet.
+- A process that traps leaves its shell without a prompt (the exit is never
+  reported). That made some runs look like hangs.
+
+#### Proc macros: what fails and why (2026-12-12)
+
+Test crate: `serde` with `derive` plus `serde_json` (from a vendored
+directory source; at the time the guest's cargo had no TLS for crates.io;
+since 2026-12-13 it has, see "cargo with TLS" below).
+`cargo build` in the guest stops before any macro is loaded:
+
+    error: cannot produce proc-macro for `serde_derive v1.0.229` as the target
+    `wasm32-wali-linux-musl` does not support these crate types
+
+1. **Crate type.** The wasm target specs are `only_cdylib`, and
+   `invalid_output_for_target` drops `proc-macro`. `passes.rs` would also
+   reject a wasm proc-macro unless `-Zwasm-proc-macros`, an upstream flag
+   that compiles macros for `wasm32-wasip2` and only adds the locator; it does
+   not run them.
+2. **Loading** (the cause you assumed). Past that, rustc calls
+   `host_dylib::dlsym_proc_macros`, which `dlopen`s the `.so` and reads the
+   `__rustc_proc_macro_decls_<id>__` symbol (`&[bridge::client::Client]`).
+   No dynamic loading exists here: one wasm instance cannot load a second
+   module into itself, and the kernel's loader does not do `dylink.0`.
+3. **Not a problem**: the bridge. `Client` is one `extern "C" fn(BridgeConfig)
+   -> Buffer`; every call the macro makes goes through `dispatch` as a byte
+   buffer, and handles are integers owned by the server. That is what makes
+   out of process work.
+
+Option 1 (out of process) as built:
+- `library/proc_macro/src/bridge/wali.rs`: `serve(&DECLS)` in the macro
+  executable (frames on stdin and a private dup of stdout; the macro's own
+  stdout goes to stderr), `load(path)` in rustc (spawns the executable once,
+  asks how many macros it has, hands out `Client`s whose `run` is one of 512
+  fixed trampolines). A dead child becomes a compile error naming it.
+- rustc: `proc-macro` allowed on wasm+linux, linked as a static executable
+  (`StaticNoPicExe`, crt-static kept: otherwise the unwind crate asks for
+  `-lgcc_s`), harness adds `#[unsafe(no_mangle)] extern fn __main_void()`,
+  `dlsym_proc_macros` calls `load`. Names and kinds still come from metadata.
+- Found on the way, not proc-macro specific:
+  - cargo ran build scripts as `build_script_build`; rustc names them
+    `build_script_build.wasm` here. Patched cargo to add the suffix on this
+    host. No crate with a build script could build in the guest before.
+  - **Environment values with a newline** killed the process before `main`
+    (exit 3, nothing on stderr). LinuxOnTab hands a WALI process its env as
+    a file of `KEY=value` lines; musl's `init_env` split memchr's two-line
+    `CARGO_PKG_DESCRIPTION`, `putenv` refused the stray line, and init exits
+    with `WALI_ENV_READ_FAIL` (259, seen as 3). Fixed in our musl: a line
+    without `=` continues the previous value. Proper fix belongs in the
+    bridge (a separator that cannot occur in a value).
+  - rustc is panic=abort, and rustc raises fatal errors as panics, so any
+    fatal error (a link error, say) ends in SIGABRT after the message.
+    Harmless but noisy; fixed by building rustc with panic=unwind like
+    rust-analyzer.
+
+**Result (LoT 2.0, headless Chromium, mem 2048):** works. Test crate:
+`serde` with `derive` + `serde_json`, `#[derive(Serialize, Deserialize)]`
+on a struct, round trip through JSON.
+
+| step | time |
+|---|---|
+| `cargo build`, clean (11 crates incl. syn, serde_derive) | 49.6 s |
+| `cargo run` (already built) | 1.0 s, prints the JSON and "round trip ok" |
+| `touch src/main.rs && cargo build` (derive re-expanded) | 3.7 s |
+| `cargo clippy` on the same crate, deps from scratch | 13.5 s |
+
+rust-analyzer's proc-macro server is done too; see "rust-analyzer: derives
+resolve in the editor" below.
+
+Original plan:
+- rustc on wali accepts `proc-macro` and links it as a wasm executable; the
+  harness adds a `main` that serves the bridge over a pipe.
+- `dlsym_proc_macros` on wali spawns that executable and returns `Client`s
+  whose `run` is one of a fixed table of trampolines (wasm cannot make
+  function pointers at run time). Each trampoline sends the input buffer,
+  relays `dispatch` calls both ways, and returns the result buffer. Names and
+  kinds already come from crate metadata.
+- The bridge code goes in `library/proc_macro`, which rustc uses as
+  `rustc_proc_macro`, so it must be the same in the compiler tree and the
+  shipped `rust-src`.
+
+### What LinuxOnTab is, next to unkernel
+
+LinuxOnTab (linuxontab.com, `kilian-ai/linuxontab` on GitHub, 152 stars,
+no license file in the repository) has two generations:
+
+- **1.0**: an x86 Linux kernel and Alpine running in the v86 CPU
+  emulator, with xterm.js.
+- **2.0** (next.linuxontab.com): the Linux kernel compiled to wasm32
+  (Thomas Bloom's `arch/wasm` port, `tombl/linux`; LinuxOnTab's fork is
+  `kilian-ai/linux`; `uname`: `Linux 7.1.5+ wasm`). Programs are native
+  wasm32 modules built against musl, one Web Worker per process. The
+  page boots it with `@tombl/linux`'s `bootMachine()`. It needs
+  `SharedArrayBuffer`, so the page must be cross-origin isolated. On
+  GitHub Pages it gets that through `coi-serviceworker`, which reloads the
+  page once. Guest memory is 2048 MiB by default, 384 MiB on iOS, and
+  `?mem=` sets it. `fork()` works only in modules that went through
+  binaryen's asyncify pass. Packages are tarballs that `apk` fetches over a
+  virtio block device.
+
+| | unkernel (the course today) | LinuxOnTab 2.0 |
+| --- | --- | --- |
+| Kernel | Linux 7.3 in wasm | Linux 7.1 in wasm (`arch/wasm`) |
+| Programs | unmodified aarch64 (and x86-64) Linux binaries, run by its emulator with a JIT | wasm32 modules, built for it (`wasm32-wali-linux-musl`), asyncified to fork |
+| Browser needs | JSPI | `SharedArrayBuffer`, so cross-origin isolation |
+| Software | any official aarch64 Linux build: Nushell, Go, Rust as released | what someone ports to wasm32 |
+
+So the two differ in what runs on them more than in the kernel. On
+unkernel, official releases work as they are, and that is how the Go
+track got Go. On LinuxOnTab every program has to be ported, and the
+course's Nushell terminal would need a wasm32 port of Nushell, which does
+not exist (it is not among LinuxOnTab's about 80 packages).
+
+### LinuxOnTab's Rust toolchain, measured
+
+Headless Chromium (`/usr/bin/chromium`, Playwright) on the live
+next.linuxontab.com, `?autoboot&mem=2048`, driving its xterm:
+
+- Boot to a shell prompt: 2.7 s. The page was cross-origin isolated
+  (after its service worker's reload).
+- `rustc` and `cargo` are on `PATH` as wrappers. The first use installs
+  them. The packages were rustc 1.99.0 (92.7 MB gzip), cargo 0.100.0
+  (11.6 MB) and wasm-opt 129 (4.0 MB), fetched from linuxontab.com, and the
+  install took about 20 s.
+- Versions: `rustc 1.99.0-nightly (1a98b1e13 2026-08-07)`,
+  `host: wasm32-wali-linux-musl`, `LLVM version: 23.1.0`;
+  `cargo 1.99.0-nightly`.
+- Unpacked, `rustc.wasm` is 148 MB (rustc and LLVM in one module),
+  `rust-lld.wasm` 62.7 MB and `cargo.wasm` 38.7 MB. The wrappers pass
+  `-C panic=abort`. `lot-rust-ld` gives the linker `--threads=1` because of
+  a kernel BUG with lld's threads.
+- **Linking fails.** `rustc h.rs` (hello world) compiles and then stops
+  with exit 134: `error: could not exec the linker
+  /usr/local/bin/lot-rust-ld … Not supported (os error 95)`, then
+  `Aborted`. The same happens through `lot-rustc`, its "compile and
+  asyncify" helper.
+- **cargo cannot start rustc.** `cargo run`, `cargo test` and
+  `cargo check` in a fresh `cargo new` project all fail in about 3 s with
+  `could not execute process /usr/local/bin/rustc -vV (never executed) …
+  Not supported (os error 95)`. They fail the same way with `RUSTC`
+  pointing at `rustc.wasm` itself, so the shell-script wrapper is not the
+  cause. Spawning fails in the Rust programs themselves (`rustc.wasm`,
+  `cargo.wasm`). The `lot-rustc` wrapper's notes say that asyncify is what
+  lets a program fork. That is the wrong way round for these programs,
+  see "Why spawning fails" below.
+- **No test harness.** `rustc --test` fails with `can't find crate for
+  test`: the sysroot has no `libtest`, so `#[test]` and `cargo test`
+  cannot work even once spawning does.
+- No rustfmt, clippy or rust-analyzer packages.
+- The source of the Rust-in-the-guest build was not found. The public
+  `kilian-ai/distro` has a Rust cross toolchain for building guest
+  programs on a host, which a browser course cannot use.
+
+Getting this to work would take a rebuild of LinuxOnTab's rustc and cargo
+(asyncified, a sysroot with libtest), on a platform without published
+build sources or a license, and a wasm32 Nushell port. That is not a
+course track. It is a porting project in someone else's code.
+
+### Baseline, not the plan: Rust on unkernel, measured
+
+The official Rust 1.100.1 release for `aarch64-unknown-linux-musl`
+(stable, 2026-11-27, `rust-1.100.1-aarch64-unknown-linux-musl.tar.xz`,
+282.9 MB, SHA-256 checked against the channel manifest), installed
+without docs, mounted read-only at `/opt/rust` over 9p into the course's
+stock Alpine image (`unkernel` 0.3.0-261202-b033dc7, Node, one CPU). The
+toolchain needs one file Alpine's base image does not have:
+`libgcc_s.so.1`, from Alpine 3.24's `libgcc-15.2.0-r5` (aarch64).
+musl targets link with `cc` by default and the image has no C compiler,
+so cargo uses the toolchain's own linker:
+
+```toml
+[target.aarch64-unknown-linux-musl]
+linker = "rust-lld"
+rustflags = ["-C", "linker-flavor=ld.lld", "-C", "link-self-contained=yes"]
+```
+
+| Step (hello world from `cargo new`) | Time |
+| --- | --- |
+| `rustc -V; cargo -V; rust-analyzer --version` | 0.6–0.7 s |
+| `cargo run` (first build) | 3.5–3.7 s |
+| `cargo run` again, unchanged | 0.4 s |
+| `cargo run` after an edit | 3.3–3.9 s |
+| `cargo test` (two tests, one failing: the failure and its `left`/`right` are printed) | 3.4–4.3 s |
+| `cargo test` again | 0.4 s |
+| `cargo check` | 0.8–0.9 s |
+| `cargo clippy` plus `cargo fmt` | 2.7–2.9 s |
+
+The same steps passed at 1024, 512, 384 and 256 MiB of guest memory, with
+the times above. (Over 9p the toolchain's files are not in guest memory;
+from an image they would be in the page cache, which the kernel can
+drop.)
+
+A lesson-sized program (60 lines: an enum, a struct with `Display`, a
+trait, `HashMap`, iterator chains and three tests), 512 MiB:
+
+| Step | Time |
+| --- | --- |
+| `cargo build`, fresh crate, default dev profile | 17.4–18.9 s |
+| the same, `debug = 0` | 13.0 s |
+| the same, `debug = 0`, `CARGO_INCREMENTAL=0` | 8.0 s (`codegen-units = 1`: the same) |
+| `cargo run` after a one-line edit (incremental) | 2.2 s |
+| `cargo test`, first build of the test harness | 12.5–12.8 s (8.0 s with `debug = 0`, no incremental) |
+| `cargo test` after an edit, a failing assertion | 2.2 s |
+| `cargo build` with a type error, to the error | 1.7 s |
+
+A second fresh crate in the same VM cost the same as the first (18.2 s,
+then 17.4 s), so this is the cost of each crate's first build, not a warm-up
+of the emulator. It is what a learner would wait for when opening each
+lesson. A build cache in the image, made the way the Go track makes its
+own, would remove it: each lesson's `target/` built from its starter. That
+was not tried.
+
+**rust-analyzer** (from the same release, with `rust-src` 1.100.1 added:
+5.9 MB xz, 79 MB unpacked), LSP over pipes, completion after `s.` on a
+`String`:
+
+| | defaults, 512 MiB | cache priming, check on save, proc macros and build scripts off, 768 MiB |
+| --- | --- | --- |
+| `initialize` answered | 0.3 s | 0.5 s |
+| first completion that lists `String::len` | 198.7 s | 111.4 s |
+| later completions | 0.23 s | 0.23 s |
+| hover on `HashMap` | 0.17 s | 0.06 s |
+| guest memory used afterwards (`free -m`) | 400 of 493 MiB | 497 of 745 MiB |
+
+So rust-analyzer works, but it needs one to three minutes to index std on
+every page load (it keeps no cache on disk to put in the image), and
+about 0.5 GB of guest memory. The Go track's gopls answers its first
+completion in 2.3–2.5 s thanks to its cache. The editor would have to
+work without rust-analyzer until it is ready, as it already does when
+gopls is off.
+
+**Size.** The toolchain is 840 MB installed. Stripped, without rustdoc,
+the debuggers' scripts, `wasm-component-ld`, `rust-objcopy` and
+`profiler_builtins`, and with the std rlibs' debug info removed, it is
+610 MB: `librustc_driver` 211 MB, `rust-lld` 132 MB, the std rlibs
+137 MB, rust-analyzer 33 MB, cargo 31 MB, clippy-driver 12 MB, rustfmt
+4.7 MB. The same steps passed on that stripped tree. With `rust-src` for
+rust-analyzer it is 695 MB. Packed with the course's mkfs options
+(`-Efragments,dedupe`, 1 MiB clusters) in the pinned builder, the toolchain
+alone, without Alpine or lessons: 179,310,592 bytes (179 MB) at zstd
+level 22, a 40 min build, and 202,215,424 bytes at level 15, 12 min.
+The Go image
+is 80.5 MB and the Nushell one 17.6 MB. The page downloads the whole image
+before boot, then keeps it in the Service Worker cache.
+
+**Not measured:** any of this in a browser (only Node), Firefox, a
+build of the image as the course would make it (the toolchain baked into
+the erofs rather than mounted), a prebuilt `target/` per lesson, and
+rust-analyzer in the browser.
+
+### Recommendation (superseded)
+
+Written before the decision above; kept as the record of what was
+recommended.
+
+
+Build the Rust track on unkernel, like the Go track, with the official
+`aarch64-unknown-linux-musl` release. LinuxOnTab would mean porting
+rustc, cargo and Nushell to it first. The open costs are the image size
+(about 180 MB for the toolchain, against Go's 80.5 MB for the whole image), the first build of each lesson (8–18 s without a cache in the
+image), and rust-analyzer's start (one to three minutes, about 0.5 GB).
+That is a change from the brief (LinuxOnTab), so it is the user's call.
+
 ## Failure modes (what the user sees)
 
 - **No JSPI** (older browsers): the page calls unkernel's
@@ -841,3 +1398,757 @@ Font icons, and no images, styled underlines or ligatures.
   column real booleans (Dirk, 2026-12-04: comparing with the string
   `"true"` undersells structured data). Lesson 8's solution and the link
   card's pipeline use the same conversion.
+
+#### Nushell built with our toolchain, running in the guest (2026-12-12)
+
+Nushell 0.117.0 (the course's version), default features (`dap lsp mcp
+network plugin rustls-tls sqlite trash-support`), cross-compiled for
+wasm32-wali-linux-musl with our rustc and musl (`build-nu.sh`). 40.7 MB
+stripped; it imports only `env.memory` and `wali.*` (no browser glue).
+`version` reports `0.117.0 (wasm32-wali-linux-musl)`.
+
+**What had to change to build** (all in PATCHES.md; local copies under
+`src/patched`, wired in with `[patch.crates-io]`):
+- WALI is unix *and* wasm, so crates pick their browser-wasm branch:
+  duplicate definitions, missing deps, or `compile_error!`. Fixed by
+  rewriting each wasm cfg to `all(<cfg>, not(unix))` (`bin/patch-crate
+  --unwasm`): tokio, page_size, is_executable, neo_frizbee, dirs (both
+  versions), and 37 sites in Nushell's own crates. mio and sysinfo the same
+  way by hand. 
+- 64-bit `long` with 32-bit pointers: ring's C side picks its word size from
+  `__LP64__`/`__ILP32__` and found neither (now 32-bit, matching its Rust
+  side); rustix 0.38 and 1.1 `syscall!` lacked `i64`/`u64` arguments;
+  linux-raw-sys 0.4 and 0.12 have no wasm32 tables (mapped to x86).
+- **Silent stub, found at run time:** `dirs` returned no config dir on wasm,
+  so no config, no history file and no plugin registry. Unwasm'd.
+
+**What broke at run time and was fixed:**
+- **Every external command in the REPL failed** ("Unsupported"), though
+  `nu -c '^ls'` worked. Interactive job control sets the child's process
+  group in `Command::pre_exec`, which makes std fork, and LinuxOnTab has no
+  fork. On WALI nu now uses `CommandExt::process_group` (posix_spawn); the
+  parent still hands over the terminal. Completions/background commands
+  used `setsid` in `pre_exec`; now `process_group(0)`.
+
+**What works in the guest** (LoT 2.0, headless Chromium):
+- REPL (reedline + crossterm): banner, prompt and right prompt, history,
+  Up arrow, Ctrl-R search, Tab completion with the columnar menu (paths and
+  commands with descriptions), Ctrl-C interrupting both `sleep` and an
+  external `^sleep 30` (SIGINT reaches the child). Startup 137-260 ms as
+  nu reports it; `nu -c '1 + 2'` 0.7 s wall including process start.
+- `explore` (ratatui TUI) draws and quits with `q`.
+- Plugins: `nu_plugin_inc` built the same way; `plugin add` then
+  `plugin use inc; "1.2.3" | inc --minor` gives `1.3.0`, so the plugin
+  process and its IPC work.
+- Tables, JSON, `par-each` (threads), `job spawn`, `sys host/mem`, `ps`,
+  `date` with the bundled time-zone database, `random uuid`, external pipes
+  and exit codes, sqlite (`into sqlite`/`query db`), HTTPS via rustls.
+
+- **File redirects on externals** (`o>`, `e>`, `o+e>`) failed with
+  "Unsupported", while pipes worked. The cause was **our std**:
+  `BorrowedFd::try_clone_to_owned` (and `dup2` in `os/unix/io`) return
+  `UNSUPPORTED_PLATFORM` for every wasm target except emscripten, so
+  `File::try_clone` fails on WALI in *any* Rust program, students' code
+  included. Both arms now also exclude `target_os = "linux"`. Guest std
+  rebuilt; nu and rust-analyzer rebuilt. All redirect cases pass
+  (`payload/test/spawn.nu`).
+- Upstream behaviour, not WALI: a nu list piped into an external is
+  rendered with `table` first. To stream text into a program, pipe a byte
+  stream (e.g. another process's stdout).
+
+**Caveats, not fixed:**
+- Children inherit nu's ignored SIGQUIT/SIGTSTP/SIGTERM (the `pre_exec`
+  reset is gone). Ctrl-Z / job suspension not tested.
+- Local time zone shows UTC; probably the guest has no `/etc/localtime`
+  (not checked).
+- Needs `HOME` set to a writable dir; the guest's `HOME=/` gives "config
+  directory could not be found" on every start.
+- Still wasm-gated but untouched: uuid, jiff, chrono, getrandom,
+  iana-time-zone, sys-locale, indicatif and others (list from
+  `wasmscan.py`); what was tested of them works.
+- Typing into the terminal while nu redraws after Ctrl-C dropped a few
+  characters in one run (harness typing at 15 ms per key); not seen again
+  with a pause, not investigated.
+
+#### rust-analyzer: derives resolve in the editor (2026-12-12)
+
+`rust-analyzer-proc-macro-srv` built for WALI, in-rust-tree (it links
+rustc's `rustc_metadata`, so it uses the same `dlsym_proc_macros` → our
+out-of-process `wali::load`). Installed as
+`/opt/wali/rust/libexec/rust-analyzer-proc-macro-srv` (2.8 MB stripped),
+where rust-analyzer finds it from `rustc --print sysroot`.
+
+Test (`payload/test/lsp-pm.nu`, driven by nu; `lsp-emit.nu` emits the LSP
+messages): open the serde demo, wait 150 s, then `rust-analyzer/expandMacro`
+on `#[derive(Serialize)]` and hover `serde_json::to_string(&l)`.
+- rust-analyzer logs `Loaded proc-macros for …/serde_derive-….wasm:
+  ["Serialize", "Deserialize"]` and sends `ExpandMacro` while indexing.
+- `expandMacro` returns the real 18-line expansion
+  (`const _: () = { extern crate serde as _serde; …`).
+- The hover shows `to_string<T>(value: &T)` with `T = Lesson`, so the
+  generated `impl Serialize for Lesson` is in the crate graph.
+- The whole session (start, cargo metadata and build scripts, indexing 32
+  crates, the requests, shutdown): 2 min 51 s, with indexing done inside
+  the 150 s wait. Not measured more finely.
+
+What it took:
+- **Matching std.** Built with `-Zbuild-std`, the server got its own std
+  and failed with "found crates `std` and `std` with colliding
+  `StableCrateId`": the rustc rlibs were built against a different std
+  build. `bin/mk-rustc-sysroot` builds a sysroot from exactly the crates
+  `rustc_driver` lists (`rustc -Z ls=all`), and the server builds against
+  it with `--sysroot` and no build-std. Host proc macros still come through
+  `bin/rustc-wrap` (`WRAP_ALL=1`).
+- **`.wasm` is a dylib.** rust-analyzer's `is_dylib` only knew
+  dll/dylib/so, and cargo names WALI proc macros `.wasm`; patched.
+- **Clean stdout.** WALI musl's raw `syscall()` printed unknown numbers with
+  `printf`, into rust-analyzer's LSP stream ("Invalid syscall var call --
+  NR 422"). 422 is the 32-bit `futex_time64`, which rustix picks for
+  `target_pointer_width = "32"`. musl now maps the 32-bit `*_time64`
+  numbers to the base syscalls (`time_t` is 64-bit here) and prints
+  unknown ones to stderr.
+
+Caveats:
+- `notify error: Function not implemented (os error 38)`: no inotify, so
+  rust-analyzer doesn't see files changed outside the editor. Edits sent
+  over LSP (didChange) work.
+- Whole toolchain rebuilt on the fixed std and libc (same day): rustc 2 min
+  15 s on the build host (219 crates), rustfmt 16 s, clippy 40 s, cargo
+  63 s, the proc-macro server 16 s; `bin/refresh-rustc-dev` now takes the
+  rustc-dev crates from `rustc_driver`'s own dependency list. Verified in
+  the guest: a program built by the guest rustc writes through
+  `File::try_clone` handles and redirects a child into the file
+  (`payload/test/tryclone.rs`); the serde demo builds (54 s clean, 4.6 s
+  after touch) and runs; clippy passes; `cargo fmt --check` reports the
+  demo's long line as before; the derive expansion still works.
+- Build gotcha: `-Zbuild-std` does not notice edits to library sources
+  (it took a 38 s no-op build to find out). After a std patch, delete
+  `target-*/…/release/build/std` per target dir. Likewise, after a libc
+  change, delete the binaries *and* their `build/<pkg>/<hash>/out/*.wasm`,
+  or cargo restores the old link. musl's Makefile doesn't track
+  `arch/wasm32/syscall_var.h`: `make clean` after editing it.
+
+#### LinuxOnTab upstream PR (2026-12-12)
+
+Opened kilian-ai/linuxontab#23 from the fork dlouwers/linuxontab, branch
+`fix/wali-bridge-unsigned-pointers`, against `feature/linux-kernel-integration`
+(the 2.0 source; `main` is the old site). It adds `u32()` to `wali-bridge.js`
+for every pointer/size the bridge itself indexes memory with (mremap, stat
+family, rt_sigaction, gettimeofday, wait4/getrusage, argv/env copy,
+select/pselect6), in both bridge copies, plus `dist/worker.js` rebuilt with
+`build.sh` (which reproduces `dist/` exactly at the base).
+
+Verified with `tests/hiptr.c` (buffers above 2 GiB, then mremap and raw
+SYS_stat / gettimeofday / rt_sigaction / getrusage) and
+`lot-inject.mjs --worker <file>`, which serves a local worker.js with the live
+headers:
+- live worker: "mremap … CONTENTS WRONG", then SYS_stat segfaults (exit 139);
+- PR worker: PASS; also rustc + run, nu, `cargo run` of the serde demo.
+
+Second commit on the PR (8ecafa4): `worker.ts`'s asyncify fork paths now use
+`ptr >>> 2` (nine sites). The legacy fork scratch comes from `memory.grow`, so
+it sits above 2 GiB once a process is that big. Not reproduced from above
+2 GiB; ordinary forking (sh pipelines, subshells, rustc → linker, nu
+externals) still works on the PR worker.
+
+**Our own bug found along the way:** wali-musl's `crt/crt1-command.c` passes
+main's return value straight to `__proc_exit`, skipping `exit()`. So atexit
+handlers and the stdio flush never run: a C program whose stdout is a file or
+pipe loses everything after the first line (`tests/twolines.c`: only "one").
+It happens on the live worker too, so it is not LinuxOnTab's bug. Rust is not
+affected (its own stdout flushes), but cc-built C tools are. **Fixed** (PATCHES.md): `_start` now calls `exit(r)`.
+In the guest, `twolines > file` gives all three lines plus the atexit line
+with rc=3. Rust programs built in the guest with the new crt, `cargo run` of
+the serde demo, and nu's exit codes all still work. (The clean `cargo run`
+took 120 s once against 55 s before; a rerun took 52 s, so it was host load.)
+Upstream PR: Wasm-Thin-Kernel-Interfaces/wali-musl-libc#3 (the repo moved there
+from arjunr2/wali-musl; fork dlouwers/wali-musl-libc, branch
+`fix/crt-exit-after-main`, clean clone in `src/wali-musl-fork`). It contains
+only the crt change; it offers `_Exit` or `atexit` as alternatives if WALI
+needs `__deinit` on every exit. Filed kilian-ai/linuxontab#24: a wasm trap in a non-main WALI thread
+leaves the process hung (its task ends, the main thread waits in join
+forever; SIGTERM still ends it). Main-thread traps give SIGSEGV (139);
+abort/panic, in any thread, give SIGABRT (134). Repro: payload
+`test/trap.rs` and `test/hang.sh`. Still not filed: the per-worker mmap
+free list. The owner
+has been quiet since 2026-11-01, so the PR may sit; we don't depend on it
+(our musl avoids mremap).
+
+## Later
+
+### Proc macros via dynamic linking in the kernel loader (option 3)
+
+Not started; option 1 (out of process) is the one being built. This is the
+version where rustc really `dlopen`s a proc macro into its own address space.
+
+- **What a proc macro would be**: a wasm shared library in the
+  [tool-conventions dynamic linking](https://github.com/WebAssembly/tool-conventions/blob/main/DynamicLinking.md)
+  form: a `dylink.0` custom section (memory size and alignment, table size,
+  needed libraries, export/import info), code built with `-fPIC`/
+  `-C relocation-model=pic`, imports `env.memory`, `env.__indirect_function_table`,
+  `env.__memory_base`, `env.__table_base`, `env.__stack_pointer`, and
+  `GOT.mem.*` / `GOT.func.*` globals for every symbol it takes the address
+  of. wasm-ld makes these with `-shared --experimental-pic` (`-pie` for the
+  main module).
+- **What the main module needs**: rustc and its std rebuilt as PIC with an
+  exported table that can grow (`--export-table --growable-table`) and with
+  all symbols a library may resolve against exported (`--export-dynamic`).
+  Shared memory is already in place (threads).
+- **What the loader needs** (LinuxOnTab's JS bridge, `wali-bridge.js` /
+  `worker.ts` on the `feature/linux-kernel-integration` branch): a `dlopen`
+  that reads the file, parses `dylink.0`, allocates `memory_size` at
+  `memory_align` in the process memory (through the bridge's mmap allocator)
+  and `table_size` slots by growing the shared table, then instantiates the
+  module with `__memory_base`/`__table_base` set and `GOT` globals bound to
+  addresses in the main module (or other libraries), runs
+  `__wasm_apply_data_relocs` and `__wasm_call_ctors`, and returns a handle;
+  `dlsym` returns a data address or a table index. musl's `dlopen`/`dlsym`
+  in wali-musl become syscalls (or `wali.*` imports) into that loader.
+- **The hard part: threads.** A wasm instance lives in one worker. Every
+  thread of the process is its own worker with its own instance of the main
+  module, so a library must be instantiated in every existing worker, and in
+  every worker created later, with the same memory and table base. That
+  needs a per-process registry of loaded libraries that each worker replays
+  (Emscripten's `LOAD_ASYNC`/`dynamicLibraries` + `loadDylibs` in pthreads
+  is the reference design). rustc runs macro expansion on its main thread,
+  but codegen threads would still call into anything in the table.
+- **Also needed**: TLS in shared libraries (`__tls_base` per thread,
+  `__wasm_init_tls`), `dladdr` for rustc's sysroot lookup (we patched around
+  it), and rustc's `proc-macro` output kind on this target set to the shared
+  library form instead of option 1's executable.
+- **Why later**: it changes LinuxOnTab's loader (a fork or upstream work, ask
+  first) and rebuilds the whole toolchain as PIC. Upside: macros run at
+  native call speed in rustc's process, as on Linux, and the same loader
+  would serve rust-analyzer's proc-macro server and any C `dlopen` user.
+
+#### Trying it by hand
+
+`node /mnt/games2/rust-wali-build/tools/lot-try.mjs` opens next.linuxontab.com
+in a visible Chromium and swaps in our initramfs (`--worker FILE` also swaps
+the worker, e.g. the PR #23 build). In the guest, `. /opt/wali/rust-env.sh`
+sets PATH, HOME, the CA bundle and the cargo config, and creates `/root/pmdemo`.
+Cargo uses crates.io by default; `WALI_VENDOR=1` before sourcing switches it to
+the vendored crates.
+`tools/lot-inject.mjs` (headless, scripted) is kept there too; the scratchpad
+copy may be cleared.
+
+#### cargo with TLS (2026-12-13)
+
+The user tried it by hand: cargo run, clippy and nu all worked, but cargo could
+not reach crates.io ("Unsupported protocol": curl was built without TLS). Now
+rebuilt with the vendored OpenSSL 3.6.3 and HTTP/2 (nghttp2), and libgit2 with
+https. Three fixes, all in `PATCHES.md`:
+
+- **openssl-src** did not know the target: mapped to `linux-generic32` with
+  `no-asm`. It links `-latomic`, so the sysroot got an empty `libatomic.a`
+  (wasm atomics are native).
+- **tar** chose its wasm32 stubs over the unix code (as filetime did), so
+  unpacking a crate failed with "failed to set permissions … Not implemented".
+- **libz-sys** builds zlib with `Z_SOLO` for every wasm32 target. That drops
+  the default allocator, so `inflateInit` returned `Z_STREAM_ERROR` and
+  libgit2 failed with "failed to init packfile stream". Now `Z_SOLO` only for
+  wasm32 without linux. `tests/zinit.c` checks it in the guest.
+- The guest has no CA certificates and switches root to ext4, so the host's
+  Mozilla bundle ships as `/opt/wali/etc/ca-certificates.crt`; `rust-env.sh`
+  sets `SSL_CERT_FILE` and `CARGO_HTTP_CAINFO`.
+- Cargo does not rebuild registry crates (or their build scripts) when the
+  vendored source changes: delete their dirs under `target-cargo/release/build`
+  and `target-cargo/wasm32-wali-linux-musl/release/build`.
+
+Measured in the guest (headless, mem 2048):
+
+| step | time |
+|---|---|
+| `cargo -vV` | 0.9 s, `ssl: OpenSSL 3.6.3` |
+| `cargo add itoa` (index over https) | 3.8 s |
+| `cargo search serde` | 2.0 s |
+| `/root/pmdemo` `cargo run`, serde + serde_json downloaded from crates.io | 55.8 s, "round trip ok" |
+| `cargo add rand` + `cargo build` (8 crates) | 23.4 s |
+| git dependency over https (`dtolnay/itoa`) + build | 10.7 s |
+
+cargo.wasm is 31 MB (was 28 MB). Not tried: SSH git, `cargo publish`/login.
+
+#### Prototype on the LinuxOnTab runtime (2026-12-13, in progress)
+
+`proto/lot/` (local only, see its README): the course look (ghostty-web,
+`web/style.css`, fonts) on LinuxOnTab 2.0's runtime (`bootMachine` from
+tombl/distro, our patched `worker.js`, their `vmlinux.wasm` and lean
+rootfs, their WispSlirp cut out of next.linuxontab.com into
+`/mnt/games2/rust-wali-build/proto-assets/lot/wisp-slirp.mjs`).
+`proto/lot/stage.sh` symlinks it all into `/mnt/games2/rust-wali-build/proto-site`
+and serves it isolated on :8090; `proto/lot/try.mjs` drives it headless.
+
+- Our init writes `/tmp/.lot-autorun` when the cmdline has `wali_autorun`
+  (the rootfs's `/etc/rc` runs it on the console), so the page opens in nu
+  with the Rust env, and blanks LinuxOnTab's `/etc/motd`.
+- Measured (headless, local server, warm): prompt after 6.4 s (1.2 s to
+  boot). `cd /root/pmdemo; cargo run` (serde from crates.io) 70.8 s.
+- After the reboot (2026-12-13): the user saw it work in Firefox too.
+  `cargo new` 0.5 s, `cargo add rand` 3.3 s, `cargo build` 13-14 s,
+  `cargo run` "Hello, world!", each as its own nu line. The earlier "hangs"
+  were not memory: **in the prototype's interactive nu, the second external
+  command on one line fails with "Permission denied"** (`^touch a; ^touch b`:
+  a is made, b fails at /bin/touch; also `cargo -V; cargo -V`). A built-in
+  plus an external is fine. On LinuxOnTab's page, `nu -c` with the same line
+  works, and so does hush. So it is tied to interactive nu (job control:
+  process groups / controlling tty from `setsid cttyhack`); EACCES fits
+  setpgid() on a child that has already exec'd.
+- **Fixed** (same day): my own wali patch in nu-system joins the child to the
+  pipeline's process group through posix_spawn (no fork, so no `pre_exec`).
+  For the second statement the stored group was the first command's, which
+  no longer exists; in posix_spawn the failing `setpgid` fails the spawn,
+  where upstream's `pre_exec` ignores it. Now nu checks the group with
+  `killpg(pgrp, 0)` and starts a new one if it is gone (`PATCHES.md`).
+  Verified in the prototype: `^echo a; ^echo b`, `cargo -V; cargo -V`,
+  `cargo new … ; cargo add rand …; cargo build …; cargo run` on one line
+  (18 s, "Hello, world!"), `^sleep 1 | ^cat; ^echo …`, and Ctrl-C stopping
+  `^sleep 30` alone and as the second command.
+- try.mjs: nu's redraws make the output noisy; a failing external command
+  stops the rest of a nu line, so the marker is lost (write logs to files).
+
+#### The toolchain as a lazy disk (2026-12-13)
+
+The 507 MiB initramfs was fetched whole and stayed in tab memory. Now:
+
+- `tools/mk-rustdisk.sh` (in `/mnt/games2/rust-wali-build`, also run by
+  `pack.sh`) puts `payload/rust` in a read-only ext4 without a journal,
+  cut into 1 MiB chunks; each non-zero chunk is gzipped and named by its
+  sha256 (`rustdisk/c/<hash>.gz`, plus `manifest.json`). Fixed UUID, hash
+  seed and `E2FSPROGS_FAKE_TIME`: a rebuild of the same tree changes no
+  chunks. 597 MiB image, 470 data chunks, 130 MiB gzipped in total.
+- The page's block device fetches a chunk on the first read from it, plus
+  the next six ahead; fetched chunks go to Cache Storage; at most 96 stay
+  decompressed in memory. The runtime awaits `storage.read`, so a read can
+  wait for the network.
+- `pack.sh` also writes `initramfs-lean.cpio.gz` (16 MB, without
+  `payload/rust`; 44 MB of the rest is `lld`). With `wali_rustdisk` on the
+  cmdline, init mounts `/dev/vdb` read-only at `/opt/wali/rust`.
+  `?disk=full` still boots the old way.
+- The guest's kernel has ext2/3/4, squashfs, erofs and overlay.
+
+Measured (headless Chromium, local server, so no network latency):
+
+| | cold | warm (Cache Storage) | full initramfs |
+|---|---|---|---|
+| prompt | 2.6 s | 2.3 s | 7.5 s |
+| `rustc -V; cargo -V` | 0.97 s | 0.86 s | 1.6 s |
+| JS memory of the tab | 1111 MiB | 1111 MiB | 3333 MiB |
+
+Warm: 0 chunks fetched, 192 from the cache. Over a session (rustc -V, the
+serde demo, cargo new/add rand/build/run, clippy) 116 MB was fetched. The
+serde demo took 42 s (56-71 s with the full initramfs).
+
+With Chromium's network throttling (60 ms latency, 50 Mbit/s, cold):
+prompt after 16.7 s with the lazy disk against 98.2 s with the full
+initramfs; the first `rustc -V` 5.5 s (0.4 s once all is in memory). The
+serde demo did not finish within 300 s in either case. Its marker can also
+be lost when cargo fails (nu stops the line), so that result is open.
+Before that measurement: real network latency was unknown. `rustc -V` alone reads about 185
+chunks, so with six-ahead read-ahead a remote host costs roughly 30 round
+trips; larger chunks or a wider read-ahead may be needed. `lld` (44 MB)
+could move to the disk too.
+
+#### The serde demo over a slow line: not settled (2026-12-13)
+
+`/mnt/games2/rust-wali-build/tools/proto-bench.mjs` drives the prototype
+headless (try/catch around each command, so a failing external still
+reports; `--slow LATENCY,MBIT` uses Chromium's DevTools network emulation,
+`--url` another server, `REQLOG=1` counts requests).
+
+- At 60 ms / 50 Mbit, `cargo fetch` for the serde demo took 13-15 s and
+  `cargo run --offline` after the build 0.8-6 s, but `cargo build
+  --offline` did not finish within 150-400 s (about 40-53 s without
+  throttling, DevTools emulation on or off).
+- During that build the page requested `worker.js` 303-306 times: every
+  guest process and thread is a new Web Worker that loads it. With
+  `--pages-cache` (max-age=600, as GitHub Pages sends) the count stayed
+  the same, but Playwright also counts requests answered from the cache,
+  so that does not prove the cache was missed.
+- Unreliable: one run had a system suspend in it (16:16:54-16:17:12), and
+  the last runs had a host load average of 43 (another session's podman
+  build plus a game); 50 process spawns then took anywhere between 3.9 and
+  16.8 s with no link to the throttling.
+- To do on a quiet host: the same build with only latency, only bandwidth,
+  and none; and look at how worker.js reaches each new Worker (if it is a
+  network fetch per process, hand it to the runtime as a Blob URL or let
+  the Service Worker serve it).
+
+#### Settled: it was the test, not the build; prefetch added (2026-12-13)
+
+On a quiet host (load 1-2) the "stalled" build turned out to be a test
+artifact: the page kept only the last 64 kB of output in `window.__out`,
+and the bench looked for its marker after an offset into that buffer, so
+after a chatty build it never saw it. The buffer now keeps 2-4 MB and the
+bench searches the whole buffer for its unique marker. With that fixed the
+build finishes under every network setting (the DevTools emulation was
+also verified to apply: 3.6 MB took 770 ms throttled, 15 ms without).
+
+worker.js is loaded about 400 times in a session (one Worker per guest
+process), but with cache headers it costs nothing measurable: 30 process
+spawns take 1.2 s with or without throttling.
+
+New in `main.js`: 3 s after boot the page fetches all toolchain chunks
+into Cache Storage in the background (3 at a time, never into memory);
+`?prefetch=0` turns it off. 60 ms / 50 Mbit, cold, 30 s idle after the
+prompt (someone reading the lesson):
+
+| | prefetch on | prefetch off |
+|---|---|---|
+| prompt | 10.4 s | 9.8 s |
+| first `rustc -V` | 0.9 s | 5.5 s |
+| serde demo `cargo build` | 39.7 s | 47.0 s |
+| waiting on the network during reads | 3.8 s | 15.2 s |
+
+In 30 s the prefetch had fetched 415 of the 470 chunks. Unthrottled: the
+serde build 36 s, `cargo new` + `add rand` + `build` 16 s.
+
+### What the prototype takes from LinuxOnTab, and what could replace it (2026-12-13)
+
+Licences as GitHub reports them: `tombl/distro` MIT; `kilian-ai/linuxontab`
+none (so all rights reserved); `kilian-ai/linux` NOASSERTION (a Linux tree,
+so GPL-2.0, source public). The runtime package in our fork
+(`shell/linux-dist-7.1`) has a `LICENSE.lowland-kernel`: MIT, "contributors",
+for "the TypeScript and JavaScript source code in this package". That
+package holds tombl's code plus LinuxOnTab's `src/lot/`, so whether the
+MIT covers `src/lot/` too is unclear; only the author can say.
+
+| Part | Size | Origin | Licence | What we use of it |
+|---|---|---|---|---|
+| `dist/index.js`, `dist/worker.js` (tombl's `@lowland/kernel`) | 110 + 88 kB | tombl/distro 7627e66 | MIT | all: boot, virtio, workers |
+| `src/lot/wali-bridge.js` (bundled into `worker.js`) | 440 lines | LinuxOnTab (+ my PR kilian-ai/linuxontab#23) | unclear | all: it runs every WALI binary (rustc, cargo, nu) |
+| `src/lot/wasi-bridge.js` (bundled) | 484 lines | LinuxOnTab | unclear | nothing |
+| `vmlinux.wasm` | 6.3 MB | kilian-ai/linux, branch wasm-linuxontab-7.1 | GPL-2.0 | all; publishing needs a source offer (a link to the exact commit) |
+| base initramfs (`tools/base-initramfs.cpio`: `/init` + busybox 1.38.0.git, wasm) | 1 MB | LinuxOnTab | busybox GPL-2.0, init unclear | busybox, the 20-line `/init` |
+| lean rootfs (`rootfs-lean.data`, ext4) | 3.6 MB | LinuxOnTab | unclear (busybox GPL) | busybox, `/etc/rc`, passwd/group/profile, terminfo, `cert.pem` |
+| `wisp-slirp.mjs` | 104 kB | LinuxOnTab, extracted from their page | none | ARP, TCP via Wisp, DNS via their DoH relay |
+| `wisp-transport.js` | 6 kB | LinuxOnTab | none | the WebSocket only |
+| Wisp relay `linuxontab-net.fly.dev`, DoH `relay.linuxontab.com` | - | LinuxOnTab's servers | - | all networking |
+
+The lean rootfs holds 108 files with data (2.7 MB): busybox (2.2 MB), a
+CA bundle, LinuxOnTab's own tools (`lotfetch`, `apk`, `install-https-tools`),
+configs for nginx/httpd/redis/ssh (with SSH host keys), terminfo, and about
+80 launcher stubs for packages that are not in the lean image. Of it the
+course uses busybox and what `/etc/rc` does: mount proc/sys/dev/devpts, set
+the clock from `lot_epoch`, set up eth0/route/resolv.conf from `lot_ip`, set
+the tty size from `lot_tty`, print motd, then run `/tmp/.lot-autorun`.
+That is about 30 lines of shell.
+
+`wisp-slirp.mjs` also has things the course does not want: `/_v8/eval`
+(guest-supplied JavaScript run in the page's engine), `/_pkgdrop/`, an
+in-page TLS terminator (`lot-tls.wasm`) and fixed `/etc/hosts` entries.
+
+#### Open replacements
+
+- **Runtime**: keep tombl's MIT code; it is already the bulk of `dist/`.
+- **Rootfs and init**: tombl/distro has MIT build recipes (Nix) for busybox,
+  musl, ncurses (terminfo), ca-certificates and an image builder
+  (`distro/busybox`, `distro/image`, `distro/basic-init`). Our own rootfs is
+  busybox, our own `/etc/rc` (the 30 lines above, rewritten), passwd/group,
+  terminfo and the CA bundle we already ship. It could also go straight in
+  the initramfs: no `vda` at all.
+- **Network**: tombl/distro's `packages/linux-guest/src/network.ts` (MIT) is
+  a userspace TCP/IP stack on `ethernetDevice` with per-connection
+  `TcpSession` callbacks, i.e. the SLIRP part. What is missing is a small
+  Wisp client that maps a `TcpSession` to a Wisp stream (Wisp's protocol is
+  documented and small). DNS can avoid DoH: answer each name with a fake
+  address and CONNECT to the name over Wisp, so the relay resolves it. That
+  also lets the relay allow by hostname (crates.io, static.crates.io,
+  index.crates.io, github.com, codeload.github.com).
+- **WALI bridge**: two ways.
+  1. Our own WALI bridge for tombl's worker. The job is known (number and
+     struct translation, mmap via memory.grow, argv/env); I know this code
+     from the PR, which is exactly why a clean rewrite has to be done from
+     the WALI spec and the kernel's ABI, not from theirs.
+  2. No bridge: tombl/distro builds Rust for `wasm32-unknown-linux-musl` on
+     its own ILP32 ABI, syscalls through musl, no WALI
+     (`distro/rust-toolchain`, `distro/rustc`, `distro/rust-cli-matrix`). Our
+     toolchain would be rebuilt for that target. Bigger, but then nothing of
+     LinuxOnTab remains, and the course runs on an MIT stack that is tested
+     upstream.
+- **Relay**: our own Wisp server with a host allowlist (still to choose an
+  implementation and check its licence).
+
+Asking the author (one question: may `src/lot/`, the rootfs and
+`wisp-slirp.mjs` be used under MIT?) could make all of this unnecessary,
+but leaves the course depending on their servers and their choices.
+
+### Our own WALI bridge (clean room, 2026-12-13)
+
+Written by a fresh agent that was barred from LinuxOnTab's code, site and
+these NOTES; sources: the WALI spec and repo, wali-musl, the asm-generic
+syscall ABI, the libc crate's wali code, tombl/distro at 7627e66. It did
+read our own wali-musl changes and PATCHES.md (our code; some comments there
+describe LinuxOnTab bugs, not their code).
+
+- Repo `/mnt/games2/rust-wali-build/src/wali-runtime` (local git, not
+  pushed): tombl's `packages/kernel` + `packages/bytes` vendored under
+  `tombl/`, the bridge in `src/wali/bridge.ts` + `memory.ts`,
+  `src/extension.ts`, `src/lowland-args.ts` (about 1400 lines, MIT,
+  Copyright Dirk Louwers). `build.sh` → `dist/index.js`, `dist/worker.js`.
+- Changes to tombl's files: hooks in `worker.ts` (extension imports, entry,
+  siginfo handler) and `wasm.ts` (accept extra imports; refresh the memory
+  view after growth). 67 changed lines.
+- All 171 `SYS_*` imports the binaries use, plus the wali-musl helpers
+  (`__init`, argv, env file via memfd, `__clone` with our clone entry,
+  `__wasm_thread_spawn`). mmap/munmap/mremap on a page bitmap after
+  `__heap_base`. ENOSYS: fork, shm*. No-ops: mprotect, set_robust_list,
+  fadvise; brk never moves; longjmp ends the process (134).
+- Served from `/mnt/games2/rust-wali-build/proto-site-clean` on :8092
+  (`stage-clean.sh` in the repo). It still loads LinuxOnTab's rootfs and
+  network files by symlink; those are being replaced separately.
+
+Bench (s, old runtime / new): prompt 3.2 / 2.0; `rustc -V` 1.0-1.3 /
+0.8-0.9; serde demo `cargo build` 52-55 / 47-51; cargo new + add rand +
+build 21 / 18; clippy 16 / 14. Ctrl-C works for externals and a cargo
+build. A guest stress test (threads, ~1 GiB of 64 MiB blocks, high-address
+I/O, spawning from a thread, a pipe between children) passes. My own check
+on :8092: rustc -V, cargo new/add rand/run, clippy and a two-external pipe
+all ok.
+
+### Our own init, tombl's rootfs (2026-12-13)
+
+`?root=clean` boots without LinuxOnTab's initramfs or rootfs:
+
+- `/init` is our own WALI program (`src/wali-runtime/guest/init.c`, MIT,
+  built by `guest/build.sh` with the toolchain binaries' link flags:
+  `--import-memory --shared-memory --export-table --export=__heap_base
+  --export=__data_end`; without them the kernel answers ENOEXEC). It mounts
+  tombl/distro's rootfs (`/dev/vda`, erofs, read-only) under a tmpfs
+  overlay, bind-mounts the initramfs's `/payload` at `/opt/wali` (no copy),
+  mounts the toolchain disk at `/opt/wali/rust`, moves the root and runs
+  `/opt/wali/rc.sh` (ours) with the rootfs's busybox.
+- The bridge needed `SYS_mount`, `SYS_umount2`, `SYS_pivot_root` (added by
+  the clean-room agent; mount's flags arrive as i64).
+- `guest/pack-initramfs.py` writes the initramfs reproducibly (newc, mtime
+  0, `/dev/console` node included): 15 MiB gzipped, from
+  `payload/root/payload` without `rust/`.
+- The rootfs is low.land's published image, `rootfs-02d02ea8….erofs`
+  (6.6 MiB, busybox 1.38.0.git built by tombl/distro), kept in
+  `/mnt/games2/rust-wali-build/dl/lowland/`. tombl's busybox (native ABI)
+  runs unchanged on this kernel. It has no `/etc/os-release`. For the
+  GPL source offer we still need the tombl/distro commit that built it;
+  building it ourselves from `distro/busybox` (tombl/busybox 7a7adb6) would
+  settle that, but needs Nix.
+
+Bench, `?root=clean` vs the old root on the clean runtime (s): prompt 1.5 /
+2.0; `rustc -V` 0.8 / 0.8; serde demo build 38.5 / 47-51; cargo new + add
+rand + build 14.7 / 18; clippy 10.6 / 14.4. My own check: rustc -V, cargo
+new/add rand/run, ls ok.
+
+With `?root=clean`, what is still LinuxOnTab's: `wisp-slirp.mjs`,
+`wisp-transport.js`, and their Wisp relay and DoH servers.
+
+### Our own network (2026-12-13)
+
+`?root=clean&net=clean` uses no LinuxOnTab code or servers (checked with
+request logging: only the page's own origin and the relay's WebSocket).
+
+- Page: tombl/distro's userspace TCP/IP stack (`packages/linux-guest/src/
+  network.ts`, MIT, vendored in wali-runtime with two small changes: no
+  guest agent, `attachEthernet`) plus our `src/net/wisp-client.ts` (Wisp
+  v1, written from the protocol description) and `clean-network.ts` (one
+  Wisp stream per guest TCP session). DNS: A queries get a fake address in
+  198.18.0.0/15 and the CONNECT carries the hostname, so the relay
+  resolves; no DoH. Guest 192.0.2.2/24, gateway/DNS 192.0.2.1 (tombl's
+  addressing; rc.sh reads `lot_gw`).
+- Relay: `relay/wisp-relay.mjs` (Node, no dependencies, MIT). Allowlist:
+  crates.io, index.crates.io, static.crates.io, github.com,
+  codeload.github.com, objects.githubusercontent.com,
+  raw.githubusercontent.com; ports 80/443; refuses IP literals and names
+  that resolve to private, loopback, link-local and similar ranges, and
+  connects to the address it checked (no DNS rebinding). Local:
+  ws://127.0.0.1:8093/, log in `logs/relay-8093.log`.
+- main.js: `?net=clean` and `?relay=URL` (default ws://localhost:8093/).
+
+Bench (s, new network / LinuxOnTab's): `http get` index.crates.io 0.4-0.8
+/ 0.8-1.0; serde demo fresh build 49-51 / 52-54; cargo new + add rand +
+build 17-18 / 20-21; a git dependency (itoa from github.com) 4.7-5.6 /
+5.9-6.3. A host off the list (example.com) fails with "I/O error". My own
+check: cargo new + add rand + run 23 s, example.com refused.
+
+Open: a refused host shows as a reset, not "connection refused" (Wisp v1
+has no connect reply); cargo's fast check against api.github.com is
+refused and it falls back to a normal fetch (adding api.github.com would
+allow it); the relay still has to be hosted somewhere.
+
+## Vendored crates for the lessons: no relay needed
+
+`tools/mk-vendor.sh` (in the build dir) makes one throwaway project per lesson
+(the serde demo, and `cargo add rand`), runs `cargo vendor` over both and puts
+the union in the initramfs as `/opt/wali/vendor`. That is 19 crates: serde,
+serde_json, rand 0.10 and their dependencies. `cargo vendor` takes every
+platform's dependencies, but for these crates that adds only r-efi, with no
+windows-sys. The vendor directory is 15 MB, 2.2 MB gzipped, so the clean initramfs
+grows from 15.9 to 17.1 MB.
+
+The kernel argument `wali_vendor` (rc.sh) sets `WALI_VENDOR=1`, and
+rust-env.sh then points crates-io at the directory. The page passes it with
+`?crates=vendor`, and `?net=0` implies it.
+
+Checked with `?root=clean&net=0`, which has no network device at all:
+- the serde demo builds and runs;
+- `cargo new` + `cargo add rand` + `cargo run` with `rand::random_range` works;
+- the page made requests only to its own origin;
+- `cargo add regex` fails, as it should, because regex is not vendored.
+
+Timings, alternating with the local relay (load 5–8, so noisy):
+
+| | vendored | local relay |
+|---|---|---|
+| serde demo, fresh build | 43.0 / 42.8 s | 47.3 / 37.0 s |
+| new + add rand + run | 15.5 / 12.9 s | 18.6 / 13.9 s |
+
+The two are about equal, because compiling dominates and the local relay has
+almost no latency. A remote relay would add a round trip per connection, and
+vendoring avoids that. The real gain is elsewhere:
+- nothing needs hosting for the lessons;
+- it works offline;
+- there is no allowlist or abuse surface.
+
+The relay stays an option for free experimenting. The first boot after
+repacking took 14 s to the prompt, because the new initramfs was not cached
+yet; after that it was 1.5–1.8 s.
+
+Since 2026-12-13 vendored crates are the default with `?root=clean`.
+`?crates=net` switches back to crates.io over the network.
+
+Checked both ways:
+- by default, `cargo add rand` works and `cargo add regex` is refused;
+- with `?crates=net`, both are added over the relay.
+
+The rust-env.sh banner says which source cargo uses. When a lesson adds a
+crate, add it to mk-vendor.sh, run that, and repack the initramfs.
+
+## Licences and sources (2026-12-14)
+
+The full table is in wali-runtime's SOURCES.md. In short:
+
+- **Kernel** (GPL-2.0): pinned. `vmlinux.wasm` carries its own pointer:
+  kilian-ai/linux `wasm-linuxontab-7.1` at `f11cdab81c64`, which is public
+  and is the branch head. Best practice is to serve a mirror of that source
+  with the page (a fork at that commit, or a tarball), so we do not depend on
+  their repo.
+- **Rootfs** (low.land image, GPL busybox and apk-tools): not pinnable. Its
+  apk database names busybox 1.37.0-r0, apk-tools 3.0.5, e2fsprogs 1.47.4
+  and ca-certificates 3.131.1, but not the tombl/distro commit. tombl changed
+  its busybox recipe on 2026-12-13, the day we downloaded the image, so the
+  source could be `4ad91c8` or `7a7adb6`. It cannot be published as is.
+- **Toolchain, crates, ghostty-web, fonts, our code**: permissive, plus a
+  few MPL-2.0 crates and the MPL CA bundle; pointing to their source is
+  enough. libgit2 in cargo is GPL with the linking exception.
+- **LinuxOnTab files** are not loaded by `?root=clean&net=clean`;
+  stage-clean.sh still links them for the old paths.
+
+Ways out for the rootfs:
+1. **No busybox at all.** init does what rc.sh does now: mounts, address,
+   route, hostname, stty. The rootfs is then only our files. The user works
+   in nu, and nu has ls, cat and the rest built in. There is no GPL userland;
+   the kernel is the only GPL part.
+2. **Build busybox ourselves**, from upstream 1.37 source, as WALI with our
+   toolchain. That gives a known source; it is a risk on vfork/NOMMU in the
+   bridge.
+3. **Build tombl/distro ourselves at a pinned commit** with Nix. This needs
+   Nix installed, and still brings tombl's ABI busybox along.
+
+Also open: the first boot with `?net=0` takes 14 s to the prompt, against
+1.5 s with a network. The kernel's `ip=` argument probably waits for an
+eth0 that is not there.
+
+## No busybox: the initramfs is the root (2026-12-14)
+
+The low.land rootfs is gone. The initramfs is the whole root, and
+`guest/init.c` does what busybox and rc.sh used to do. The guest's only
+userland is now our init, nu and the toolchain, so the kernel is the only
+GPL part the page serves. The rootfs source problem is gone with it.
+
+What changed:
+- **init.c**: mounts; resolv.conf, hostname, passwd and group; lo up through
+  ioctl; the toolchain is now /dev/vda; the console as the controlling
+  terminal with the page's size. It starts nu with `posix_spawn` (WALI has
+  no `fork`, so the first attempt failed with ENOSYS) and restarts nu when it
+  exits.
+- **setup.nu** in the payload: the cargo config, vendored or not, and pmdemo.
+- **The clock is right without anything.** The first init called
+  clock_settime, which the bridge lacks, and the kernel then refused it with
+  ENOEXEC. I had the clean-room agent add the call, then dropped the request
+  once it turned out the call was not needed.
+- **`rust-lld` was a shell script.** It is now a small WALI C program,
+  `guest/rust-lld.c`, on the toolchain disk; the rebuild changed 82 chunks.
+- **main.js**: no rootfs disk with `?root=clean`; no `ip=` without a NIC. That
+  was what made `?net=0` take 14 s to the prompt; it is now 1.1 s.
+
+Results:
+
+| | busybox-free | before |
+|---|---|---|
+| prompt | 1.1 s | 1.5 s |
+| serde demo fresh | 33.9 s | 38.5–43 s |
+| new + add rand + run | 12.3 s | 13–15 s |
+
+clippy, test and `?crates=net` (TLS, DNS) all work.
+
+Open:
+- `src/lowland-args.ts` in the bridge is now unused with `?root=clean`. The
+  bridge is clean-room code, so the agent should remove it.
+- `?shell=sh` means nothing any more; there is no shell.
+- The test scripts in payload/test still need sh, and the course does not
+  use them.
+- The kernel source mirror for publication.
+
+## Lesson files in localStorage (2026-12-14, built and tested)
+
+The lessons need the learner's files to survive a reload, kept in
+localStorage, just as the Go track does: ~/course is a MemoryFs on the
+page, mounted over 9p and copied to `lessons/go/files`. In this stack the
+same works without 9p:
+
+- **The device.** tombl's runtime has `fileSystemDevice({ tag, cache })`, a
+  virtio-fs host side (FUSE over virtio). The kernel has virtiofs built in.
+  The page implements tombl's `FS` interface over an in-memory tree; init.c
+  mounts it with `mount("course", "/root/course", "virtiofs", 0, 0)` when
+  the page attached it.
+- **Saving.** Like the Go track: text files only, at most 64 kB each and
+  1 MB in all, debounced 0.5 s, under `lessons/rust/files`. The page fills
+  the tree from it before boot, so the files are there before nu starts.
+  If localStorage is blocked, everything works except saving.
+- **Build output stays out.** `target/` would mean hundreds of MB through
+  FUSE and over the quota. init sets `CARGO_TARGET_DIR=/root/.cache/target`
+  on the tmpfs. Cargo.lock stays with the project and is text.
+- **Coherence.** The Go track saves through the guest, because 9p kept
+  attributes for a second. Here `cache: false` makes FUSE entry and
+  attribute validity zero. With AUTO_INVAL_DATA, the guest drops stale
+  pages when the mtime changes, so editor writes on the page side should be
+  visible at once. This needs a test: page write, then an immediate
+  `cargo run`. If it fails, save through the guest the way the Go track does.
+- **Licence.** The device is tombl's (MIT). The FS on the page is ours,
+  modelled on our own `web/ide.js`, and it is not bridge or network code.
+
+**Built.** The pieces:
+- `proto/lot/course-fs.js`: `CourseFS`, the in-memory tree, with tombl's
+  `FS` interface plus `writeFile`, `readFile`, `snapshot` and `clear` for
+  the page. With `?root=clean`, main.js attaches it as
+  `fileSystemDevice(fs, { tag: "course", cache: false })`, and it is
+  `window.__courseFs`.
+- **init.c** mounts it at /root/course and sets
+  `CARGO_TARGET_DIR=/root/.cache/target`.
+- **The payload's cargo config** has `[cargo-new] vcs = "none"`, so there
+  is no .git per project.
+
+Test: `tools/proto-coursefs.mjs` in the build dir, with a reload in between.
+- **Before the reload:** `cargo new` + `cargo run` in ~/course works, and so
+  does a change to main.rs made in the guest.
+- **localStorage** then holds Cargo.toml, Cargo.lock and src/main.rs, and no
+  target/.
+- **After the reload** the files are back, and `cargo run` prints the
+  guest's version.
+- **Page-side write:** `__courseFs.writeFile("hello/src/main.rs", ...)`,
+  then at once `cargo run` in the guest prints the new text. That held twice
+  in a row, so `cache: false` is enough and saving through the guest is not
+  needed.
+- **Directory operations:** mkdir, save, mv, rm and rmdir in ~/course all work.
+- **Speed:** boot 0.9–1.1 s; a rebuild after a change takes 1.3 s.
+
+The same test also showed a mistake in my own test scripts. The bench
+compared positions in the raw buffer with the stripped one, so it showed
+output too short. proto-coursefs.mjs slices the raw buffer first. For
+proto-bench.mjs this only affected DUMP, not the timings.

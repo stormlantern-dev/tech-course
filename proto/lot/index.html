@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
+  <title>Rust course (prototype on LinuxOnTab 2.0)</title>
+  <!-- Prototype: the course's terminal (ghostty-web) on LinuxOnTab 2.0's
+       runtime (tombl/distro bootMachine) instead of unkernel. Local only:
+       see README.md for what may not be published yet. -->
+  <script type="importmap">
+    { "imports": { "ghostty-web": "./vendor/ghostty-web/ghostty-web.js" } }
+  </script>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./main.js"></script>
+</head>
+<body>
+  <header>
+    <span class="title">Rust <small>prototype · LinuxOnTab 2.0 runtime</small></span>
+    <span id="status" class="status">loading…</span>
+  </header>
+  <main>
+    <section id="work">
+      <div id="terminal-pane">
+        <div id="terminal"></div>
+      </div>
+    </section>
+  </main>
+</body>
+</html>
