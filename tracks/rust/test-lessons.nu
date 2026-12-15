@@ -3,6 +3,7 @@
 #   - each lesson's solution passes `check`
 #   - its starter does not (a lesson that passes untouched teaches nothing),
 #     and it compiles (a learner starts from code that builds)
+#   - the solution has no clippy warnings
 #   - `lesson <nr>`, --hint and --solution render without errors
 #   - every lesson has the files it names, a `## Assignment`, and
 #     rustfmt-clean starter and solution files
@@ -71,6 +72,13 @@ def main [...only: int] {
             $failures = ($failures | append $"($slug) solution: ($good.stdout)($good.stderr)")
         }
         rm -rf $work
+
+        # No clippy warnings in the solution (the course ships clippy).
+        let tmp = (mktemp --directory)
+        cp -r ...(glob ($d | path join solution "*")) $tmp
+        let c = (with-env $cenv { cd $tmp; ^cargo clippy --quiet --all-targets -- -D warnings | complete })
+        if $c.exit_code != 0 { $failures = ($failures | append $"($slug) solution has clippy warnings: ($c.stderr | str substring 0..600)") }
+        rm -rf $tmp
 
         # The starter compiles.
         let tmp = (mktemp --directory)

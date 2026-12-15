@@ -16,6 +16,10 @@
 #             (tests/); every test must pass
 #     output  expected.txt: what your program must print (input.txt, if
 #             there, is its stdin)
+#     tests   you write the tests (in tests/): impl/ is the code they run
+#             against (and must pass), mutants/<name>/ are broken copies
+#             of it (with a one-line ABOUT), which your tests must each
+#             catch (fail on)
 #
 # Your copy of a lesson lives in ~/course/<nn>-<slug>/ (COURSE_WORK), made
 # from starter/ the first time you open it.
@@ -74,10 +78,10 @@ def "course lesson" [nr: int] {
 # Where a lesson's files are for the learner.
 def "course workdir" [l: record] { course work | path join $l.slug }
 
-# Progress: { v: 1, passed: [lesson ids], current: lesson id or null }.
+# Progress: { v: PROGRESS_VERSION, passed: [lesson ids], current: lesson id or null }.
 # The page keeps a copy in the browser's localStorage and puts it back here
 # at boot; every change is sent to the page with `course emit`.
-const PROGRESS_VERSION = 1
+const PROGRESS_VERSION = 2
 
 def "course state-file" [] {
     $env.COURSE_STATE? | default ($env.HOME | path join .local share rust-course) | path join progress.json
@@ -363,34 +367,103 @@ def "course package" [work: path] {
 
 def "course target" [] { $env.CARGO_TARGET_DIR? | default "target" }
 
-def "course check-test" [l: record, work: path] {
-    let tmp = (course stage $l $work)
-    mkdir ($tmp | path join tests)
-    cp ...(glob ($l.dir | path join check "*.rs")) ($tmp | path join tests)
-    let r = (course cargo $tmp test --quiet --color never --test course_check -- -Z unstable-options --format json)
+# Run cargo's tests in `dir` with JSON results (nightly libtest; the host
+# tests set RUSTC_BOOTSTRAP) → { build: [compiler errors], tests: [libtest
+# events], exit_code, stderr }.
+def --wrapped "course test-run" [dir: path, ...args: string] {
+    let r = (course cargo $dir test --quiet --color never ...$args -- -Z unstable-options --format json)
     let events = ($r.stdout | lines | where ($it | str starts-with "{") | each {|x| try { $x | from json } catch { null } } | compact)
     let tests = ($events | where type? == "test" and event? in [ok failed ignored])
-    if ($tests | is-empty) {
-        let errors = (course build-errors $r.stderr)
-        if ($errors | any {|x| $x =~ '^error' }) { course show-build $errors; return false }
-        print $"\n  (paint red --bold '✗ The checks did not run.') (paint sub $'cargo test exited with ($r.exit_code).')"
-        if ($r.stderr | is-not-empty) { print (course indent ($errors | str join "\n") "    ") }
-        return false
-    }
-    print ""
+    let errors = (course build-errors $r.stderr)
+    let build = if ($tests | is-empty) and ($errors | any {|x| $x =~ '^error' }) { $errors } else { [] }
+    { build: $build, tests: $tests, exit_code: $r.exit_code, stderr: $r.stderr, errors: $errors }
+}
+
+# A failed test's own message, without libtest's framing.
+def "course test-message" [t: record] {
+    # libtest's "---- name stderr ----" header, the panic's location and the
+    # backtrace note are noise here; the message is what helps.
+    $t.stdout? | default "" | lines | where not ($it =~ '^(---- .* ----$|thread .* panicked at|note: run with `RUST_BACKTRACE)') | where ($it | str trim | is-not-empty) | str join "\n" | str trim
+}
+
+def "course show-tests" [tests: list] {
     for t in $tests {
         let name = ($t.name | str replace --regex '^.*::' '')
         if $t.event == "ok" {
             print $"  (paint green '✓') ($name)"
         } else {
             print $"  (paint red '✗') ($name)"
-            # libtest's "---- name stderr ----" header, the panic's location
-            # and the backtrace note are noise here; the message is what helps.
-            let out = ($t.stdout? | default "" | lines | where not ($it =~ '^(---- .* ----$|thread .* panicked at|note: run with `RUST_BACKTRACE)') | where ($it | str trim | is-not-empty) | str join "\n" | str trim)
+            let out = (course test-message $t)
             if ($out | is-not-empty) { print (paint sub (course indent $out)) }
         }
     }
-    ($tests | all {|t| $t.event != "failed" }) and $r.exit_code == 0
+}
+
+def "course check-test" [l: record, work: path] {
+    let tmp = (course stage $l $work)
+    mkdir ($tmp | path join tests)
+    cp ...(glob ($l.dir | path join check "*.rs")) ($tmp | path join tests)
+    let r = (course test-run $tmp --test course_check)
+    if not ($r.build | is-empty) { course show-build $r.build; return false }
+    if ($r.tests | is-empty) {
+        print $"\n  (paint red --bold '✗ The checks did not run.') (paint sub $'cargo test exited with ($r.exit_code).')"
+        if ($r.stderr | is-not-empty) { print (course indent ($r.errors | str join "\n") "    ") }
+        return false
+    }
+    print ""
+    course show-tests $r.tests
+    ($r.tests | all {|t| $t.event != "failed" }) and $r.exit_code == 0
+}
+
+# kind "tests": you write the tests (in tests/). They must pass on the
+# lesson's real code (check/impl/, copied over yours) and fail on every
+# broken copy of it (check/mutants/<name>/, with a one-line ABOUT).
+def "course check-tests" [l: record, work: path] {
+    let mine = (glob ($work | path join tests "**" "*.rs"))
+    if not ($mine | any {|f| open --raw $f | str contains "#[test]" }) {
+        print $"\n  (paint red --bold '✗ Not yet.') Write your tests in (paint peach 'tests/'), each a function marked (paint peach '#[test]')."
+        return false
+    }
+    let real = (course stage $l $work)
+    cp -r ...(glob ($l.dir | path join check impl "*")) $real
+    let r = (course test-run $real --tests)
+    if not ($r.build | is-empty) { course show-build $r.build; return false }
+    if ($r.tests | is-empty) {
+        print $"\n  (paint red --bold '✗ No tests ran.') (paint sub $'cargo test exited with ($r.exit_code).')"
+        return false
+    }
+    if ($r.tests | any {|t| $t.event == "failed" }) or $r.exit_code != 0 {
+        print $"\n  (paint red --bold '✗ Your tests fail on code that is right:')"
+        course show-tests ($r.tests | where event == "failed")
+        return false
+    }
+    print $"\n  (paint green '✓') your ($r.tests | length) tests pass on the real code"
+    let mutants = (ls ($l.dir | path join check mutants) | where type == dir | get name | sort)
+    mut caught = 0
+    for m in $mutants {
+        let dir = (course stage $l $work)
+        cp -r ...(glob ($l.dir | path join check impl "*")) $dir
+        cp -r ...(glob ($m | path join "*")) $dir
+        rm -f ($dir | path join ABOUT)
+        let about = if ($m | path join ABOUT | path exists) { open --raw ($m | path join ABOUT) | str trim } else { $m | path basename }
+        let mr = (course test-run $dir --tests)
+        if not ($mr.build | is-empty) {
+            # Your tests use something the broken copy does not have: that
+            # is not catching the bug.
+            print $"  (paint red '✗') does not compile with: ($about)"
+            course show-build $mr.build
+        } else if ($mr.tests | any {|t| $t.event == "failed" }) {
+            $caught += 1
+            print $"  (paint green '✓') caught: ($about)"
+        } else {
+            print $"  (paint red '✗') not caught: ($about)"
+        }
+    }
+    if $caught < ($mutants | length) {
+        print $"\n  (paint yellow $'Your tests caught ($caught) of ($mutants | length) bugs.') (paint sub 'Add cases that would notice the others.')"
+        return false
+    }
+    true
 }
 
 def "course check-output" [l: record, work: path] {
@@ -450,6 +523,7 @@ def check [
     let ok = match $l.check.kind {
         "test" => (course check-test $l $work)
         "output" => (course check-output $l $work)
+        "tests" => (course check-tests $l $work)
         $k => { error make { msg: $"lesson ($nr): unknown check kind ($k)" } }
     }
     if $ok {

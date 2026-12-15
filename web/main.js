@@ -58,9 +58,11 @@ const mark = (name) => {
 // Lesson progress, kept in this browser only (README, "Progress").
 // localStorage is shared with the whole blog origin, so each track uses
 // only keys under its own prefix (lessons/<track>/...). Stored:
-// { v: 1, passed: [lesson ids], current: id|null }.
+// { v: <version>, passed: [lesson ids], current: id|null }. A track bumps
+// its progress_version (track.nuon) when its lesson ids change meaning, so
+// old progress is dropped instead of ticking the wrong lessons.
 const PROGRESS_KEY = TRACK.progress_key;
-const PROGRESS_VERSION = 1;
+const PROGRESS_VERSION = TRACK.progress_version ?? 1;
 
 // Accept only the expected shape; anything else counts as no progress.
 // (Whether the ids still exist is checked in the guest, which knows the
