@@ -37,7 +37,7 @@ let found = loop {
 };
 ```
 
-`for` loops over something that produces values. A **range** `a..b` counts from `a` up to, but not including, `b`; `a..=b` includes `b`. A range whose end is not past its start is empty, so the body does not run at all.
+`for` loops over something that produces values. A **range** `a..b` counts from `a` up to, but not including, `b`; `a..=b` includes `b`. `3..3` is empty and `3..=3` holds just `3`; a range whose end comes before its start, such as `5..2`, is empty, and the body does not run at all.
 
 ```rust
 for i in 0..3 {
@@ -65,6 +65,8 @@ fn describe(n: i32) -> String {
 ```
 
 `format!("nothing")`, with no braces in it, is a way to get a `String` from fixed text; lesson 5 shows shorter ones.
+
+A function without `->` returns `()`, the **unit** type: a value that carries no information, like `void` elsewhere. A block that ends in a statement (with `;`) has the value `()` too, and so does an empty block `{}`, which does nothing. You will meet `()` again where a type has to be written out, such as `Result<(), String>` in lesson 11.
 
 Parameters are immutable, like any variable. To change one inside the function, shadow it with a mutable copy: `let mut n = n;`.
 

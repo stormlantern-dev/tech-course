@@ -8,7 +8,7 @@ let handle = thread::spawn(move || format!("hello from {name}"));
 let text = handle.join().unwrap();
 ```
 
-The closure must be `move`: a spawned thread may run longer than the function that started it, so it cannot borrow that function's local variables; it has to own what it uses.
+A spawned thread may run longer than the function that started it, so its closure may not borrow that function's local variables: it has to own what it uses. `move` makes the closure take ownership of the variables it mentions; without it, a closure that uses a local variable by reference does not compile here.
 
 Often you only need threads for part of a function. **`thread::scope`** waits for every thread spawned in it before it returns, so those threads may borrow local data:
 

@@ -25,7 +25,7 @@ fn describe(m: &Message) -> String {
 }
 ```
 
-A `match` must be **exhaustive**: every possible value must fit some arm, or the program does not compile (error E0004, naming the missing pattern). When you add a variant later, the compiler lists every `match` that has to handle it. `_` matches anything without binding it, so a last arm `_ => ...` covers the rest. `..` in a variant's pattern skips the fields you do not need: `Message::Move { .. }`.
+A `match` must be **exhaustive**: every possible value must fit some arm, or the program does not compile (error E0004, naming the missing pattern). When you add a variant later, the compiler lists every `match` that has to handle it. `_` matches anything without binding it, so a last arm `_ => ...` covers the rest. An arm whose job is to do nothing is written `_ => {}`: an empty block, of type `()` (lesson 3). `..` in a variant's pattern skips the fields you do not need: `Message::Move { .. }`.
 
 `match` is an expression: its value is the value of the arm that ran, so every arm must have the same type.
 

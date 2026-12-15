@@ -34,7 +34,7 @@ A `for` loop calls `into_iter()` on what you give it. On `&v` that is `v.iter()`
 
 ## Adapters and consumers
 
-**Adapters** turn an iterator into another one: `map(f)`, `filter(f)`, `enumerate()` (pairs `(index, item)`), `zip(other)` (pairs from two iterators), `rev()`, `take(n)`, `skip(n)`. **Consumers** pull every item through and produce a result: `sum()`, `count()`, `max()` and `min()` (an `Option`), `any(f)`, `all(f)`, `find(f)` (the first match, as an `Option`), `position(f)` (its index, `Option<usize>`), `max_by_key(f)` and `min_by_key(f)` (the item with the largest or smallest key), and `collect()`.
+**Adapters** turn an iterator into another one: `map(f)`, `filter(f)`, `enumerate()` (pairs `(index, item)`), `zip(other)` (pairs from two iterators), `rev()`, `take(n)`, `skip(n)`. **Consumers** pull every item through and produce a result: `sum()`, `count()`, `max()` and `min()` (an `Option`), `any(f)`, `all(f)`, `find(f)` (the first match, as an `Option`), `position(f)` (its index, `Option<usize>`), `max_by_key(f)` and `min_by_key(f)` (the item with the largest or smallest key; on a tie `max_by_key` gives the **last** such item and `min_by_key` the first), and `collect()`.
 
 Adapters are **lazy**: `v.iter().map(|x| x * 2);` on its own computes nothing, and the compiler warns about it. Work happens only when a consumer asks for items, one at a time, without building lists in between.
 
@@ -51,6 +51,7 @@ Three things trip people up:
 
 - `v.iter()` gives `&i32`, not `i32`. `copied()` turns the items into values (for `Copy` types such as numbers); `cloned()` clones each one (for a `String`, say).
 - `filter` hands its closure a **reference** to each item, so it cannot take the item away. After `copied()` that is a `&i32`. The pattern `|&x|` takes the reference apart and binds `x` to the number; `|x| *x > 4` does the same. A pair from `enumerate` comes apart the same way: `|&(i, x)|`.
+- A range is an iterator too: `(1..=3).map(|x| x * x)` gives 1, 4, 9. The parentheses are needed: in `1..=3.map(...)` the method call binds to the `3`.
 - `collect` and `sum` can produce several types, so tell them which: annotate the variable (`let v: Vec<i32> = ...`) or use the "turbofish", `collect::<Vec<_>>()`, where `_` lets the compiler fill in the item type. `char`s collect into a `String`.
 
 ## Assignment

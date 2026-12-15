@@ -16,7 +16,7 @@ s.chars().count()  // 5: characters
 
 `&str` methods (a `String` has them too):
 
-- `trim()`: a `&str` without whitespace at both ends.
+- `trim()`: a `&str` without whitespace at both ends. `is_empty()`: no bytes at all, `""`.
 - `contains`, `starts_with`, `ends_with`: `bool`.
 - `find(pat)`: the byte offset where `pat` first occurs, as an `Option<usize>`. That offset is always on a character boundary, so it is safe to slice with.
 - `split_once(',')`: `Some(("a", "b"))` for `"a,b"`, split at the first match, or `None`.

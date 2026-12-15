@@ -30,7 +30,7 @@ With a `Vec` as value, `or_insert(Vec::new())` gives a `&mut Vec`, and you can c
 
 ## Iterating
 
-The order of a `HashMap` is **not defined**: it can differ between runs, so never rely on it (sort the keys first when order matters; lesson 14). `for (k, v) in &map` gives `(&K, &V)` pairs; `map.keys()` and `map.values()` iterate over one side. Pairs can be collected into a map:
+The order of a `HashMap` is **not defined**: it can differ between runs, so never rely on it (sort the keys first when order matters; lesson 14). `for (k, v) in &map` gives `(&K, &V)` pairs, and so does the iterator `map.iter()`; `map.into_iter()` (or `for (k, v) in map`) moves the pairs out as `(K, V)`; `map.keys()` and `map.values()` iterate over one side. Pairs can be collected into a map:
 
 ```rust
 let m: HashMap<&str, i32> = vec![("a", 1), ("b", 2)].into_iter().collect();

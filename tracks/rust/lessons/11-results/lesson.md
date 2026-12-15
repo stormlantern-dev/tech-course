@@ -23,6 +23,8 @@ match "42".parse::<u32>() {
 }
 ```
 
+A function that can fail but has no value to give back returns `Result<(), E>`, and ends with `Ok(())`: success, carrying the unit value `()` (lesson 3).
+
 `r.is_ok()` and `r.is_err()` only ask which one it is. `unwrap()` takes the value out of an `Ok`, and `expect("msg")` does the same with your message; both **panic** on an `Err`.
 
 **Panics.** A panic stops the program (more precisely, the current thread) with a message such as `called Result::unwrap() on an Err value`. Indexing out of range, `unwrap()` on `None`, and integer division by zero all panic. A panic is for bugs: a state your code promises cannot happen. That makes `unwrap` and `expect` fine in tests, in quick experiments, and where you have just checked; for input that may simply be wrong, return a `Result` and let the caller decide.

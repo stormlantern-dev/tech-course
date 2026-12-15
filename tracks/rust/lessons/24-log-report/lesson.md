@@ -18,7 +18,8 @@ What you need, and where it came from:
 - `let ... else` (lesson 9) works for `Result` too: `let Ok(entry) = parse_line(line) else { ... };`.
 - Counting is a `HashMap` with `entry(key).or_insert(0)` (lesson 13). A status is a `u16`, so a number above 65535 is a bad status, which `parse` finds for you.
 - A ranking needs a **tie-break**. Iteration order of a `HashMap` is not defined, so without one, equal counts come out in a different order from run to run. Collect the counts into a `Vec`, sort by count descending and then by path (`then_with`, lesson 14), and `truncate` to the first `top`.
-- `writeln!` is `write!` (lesson 16) with a newline at the end. Each returns a `fmt::Result`, so end every line in `fmt` with `?`.
+- `writeln!` is `write!` (lesson 16) with a newline at the end. Each returns a `fmt::Result`: put `?` after every one, and end `fmt` with `Ok(())` (lesson 11). For "no newline after the last line", write the lines that are always there with `writeln!`, `write!` the `top paths:` header without one, and start each path line with its own `\n`.
+- `max_by_key` gives the *last* of equal maxima (lesson 12), and the report wants the first slowest request: compare with `>` in your loop instead.
 
 ## The text
 

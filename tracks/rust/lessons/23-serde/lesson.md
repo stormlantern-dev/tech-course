@@ -19,7 +19,7 @@ let p: Point = serde_json::from_str(&json)?; // inside a function returning Resu
 - The fields come out in the order they are declared. Reading accepts them in any order and ignores fields the type does not have.
 - The field types need the traits too. `String`, numbers, `bool`, `Vec<T>` and `Option<T>` have them already: a `Vec` becomes a JSON array, and an `Option` is the value or `null`. A missing field is an error, except for an `Option`, which then reads as `None`.
 - `from_str` is generic: like `parse` (lesson 11), it needs to know the type to build, from an annotation or from your function's return type.
-- Both return a `Result` with `serde_json::Error`. `to_string` fails only for types JSON cannot express (a map with non-string keys, say), so for a plain struct `expect` with the reason is fine. Reading text can always fail, so `from_str`'s error goes back to the caller.
+- Both return a `Result` with `serde_json::Error`. `to_string` fails only for types JSON cannot express (a map with tuples as keys, say: JSON keys are strings, and serde_json writes only strings, numbers and `bool`s as keys), so for a plain struct `expect` with the reason is fine. Reading text can always fail, so `from_str`'s error goes back to the caller.
 
 This package already depends on `serde` (with its `derive` feature, which turns the derive macros on) and `serde_json`: see `Cargo.toml`. They are among the crates the system has (lesson 22). The first build takes about half a minute, because the compiler builds serde and runs its derive macro, all in your tab.
 

@@ -79,4 +79,4 @@ A test is only useful if it **fails when the code is wrong**. A test that checks
 
 So `slugify("Hello, World!")` is `"hello-world"`.
 
-Write integration tests in `tests/slugify.rs`. The starter has one test: it passes, but it catches none of the four planted bugs. Add tests, one per rule, until `check` reports every bug caught. Run `cargo test` first to see your tests pass on the real code. Only the tests count: `check` puts the original `src/` back before it runs them.
+Write integration tests in `tests/slugify.rs`. The starter has one test: it passes, but it catches none of the four planted bugs. Add tests, one per rule, until `check` reports every bug caught. Run `cargo test` first to see your tests pass on the real code. Only the tests count: `check` puts the original `src/` back before it runs them, so import `slugify` by the path the starter uses, `slugs::text::slugify`. A `pub use` you add to `src/lib.rs` is gone when `check` runs, and tests that rely on it would not compile.

@@ -27,7 +27,7 @@ for name in names {      // moves each String out: names is gone afterwards
 }
 ```
 
-Arithmetic works on a `&i32` directly: `p % 2` is an `i32`. To compare it with a number, store it in an `i32` variable or `push` it into a `Vec<i32>`, write `*p`: `*p > 2`.
+Arithmetic works on a `&i32` directly: `p % 2` is an `i32`. Comparing does not: `p > 2` is a compile error. Write `*p` for the `i32` itself, both to compare it (`*p > 2`) and to store it in an `i32` variable or `push` it into a `Vec<i32>`.
 
 A **slice**, `&[T]`, borrows a run of elements that sit next to each other: all of a `Vec` or an array, or part of one. It is a reference, so it does not own anything. `&v[a..b]` takes elements `a` up to, not including, `b`, and `&v[a..]` everything from `a`:
 
