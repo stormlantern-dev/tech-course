@@ -12,6 +12,8 @@
   # room for cargo running it and a test binary next to it.
   memory_mib: 2048
   progress_key: "lessons/rust/progress"
+  # 2: the 24-lesson course; v0.3.0's 7 lessons had other ids.
+  progress_version: 2
   osc_app: "rust-course"
   state_dir: ".local/share/rust-course"
   editor: { language: "rust", format: "cargo fmt", format_label: "cargo fmt", insert_spaces: true, lsp: "none", run: "cargo run" }

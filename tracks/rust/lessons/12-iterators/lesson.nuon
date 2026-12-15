@@ -1,0 +1,7 @@
+{
+  title: "Closures and iterators"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "Start each one from `.iter()` and end it in a consumer. `squares_of_evens`: `numbers.iter().copied().filter(|&n| n % 2 == 0)`, then `map` and `collect()`. `count_long_words`: the closure in `filter` can use `min`. `average`: return `None` for an empty slice, else `let total: f64 = values.iter().sum();` and divide by `values.len() as f64`. `positions`: after `copied().enumerate()` the items are `(index, value)` pairs, so `filter(|&(_, v)| v == target)` keeps the right ones."
+  check: { kind: "test" }
+}

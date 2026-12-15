@@ -226,7 +226,7 @@ def build-track [root: path, track: record, out: path, image: path, url: string,
     if $track.site.og_image != null { cp $"tracks/($track.id)/($track.site.og_image)" $"($out)/og-image.jpg" }
     let html = $"($out)/index.html"
     # The track: its title, description and what main.js needs.
-    let page = ($track | select id layout memory_mib progress_key osc_app state_dir | to json --raw | esc-html)
+    let page = ($track | select id layout memory_mib progress_key osc_app state_dir | insert progress_version ($track.progress_version? | default 1) | to json --raw | esc-html)
     replace-in $html '<meta name="course-track" content="{}">' (
         [$'<meta name="course-track" content="($page)">']
         | append (if $ide { [
@@ -336,7 +336,7 @@ def build-wali-track [root: path, track: record, out: path, wali: path, url: str
     replace-in $"($out)/sw.js" "const ISOLATE = false;" "const ISOLATE = true;"
     if $track.site.og_image != null { cp $"tracks/($track.id)/($track.site.og_image)" $"($out)/og-image.jpg" }
     let html = $"($out)/index.html"
-    let page = ($track | select id layout runtime memory_mib progress_key osc_app state_dir editor | to json --raw | esc-html)
+    let page = ($track | select id layout runtime memory_mib progress_key osc_app state_dir editor | insert progress_version ($track.progress_version? | default 1) | to json --raw | esc-html)
     let assets = ({ initramfs: $"./($initramfs)", course: $"./($course)", rustdisk: $"./($manifest)" } | to json --raw | esc-html)
     replace-in $html '<meta name="course-track" content="{}">' ([
         $'<meta name="course-track" content="($page)">'

@@ -1,0 +1,7 @@
+{
+  title: "Generics and trait objects"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`largest`: start with `let mut best = *values.first()?;` and keep the bigger value in a `for` loop. The `Stack` methods hand the work to `self.items`: a `Vec` already has `push`, `pop`, `last`, `len` and `is_empty`. In `total_area`, call `.area()` on each box as if it were the shape itself, then add the results up."
+  check: { kind: "test" }
+}

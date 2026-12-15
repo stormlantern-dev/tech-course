@@ -1,0 +1,7 @@
+{
+  title: "Box, Rc and RefCell"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`eval` and `count_nums` are a `match self` that calls itself on the boxed parts: `a.eval()` works on a `Box<Expr>` as on an `Expr`. `new_shared` builds from the inside out: a `Vec`, in a `RefCell`, in an `Rc`. `add` needs `borrow_mut()`; `share` is one call to `Rc::clone`."
+  check: { kind: "test" }
+}

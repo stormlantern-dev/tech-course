@@ -1,0 +1,7 @@
+{
+  title: "Derive and JSON with serde"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "Add `Serialize, Deserialize` to the `#[derive(...)]` above `Lesson`. `to_json` is one call to `serde_json::to_string` plus `expect`. In `total_minutes`, `from_str` can read a `Vec<Lesson>` (say which type with an annotation), then `?` and an iterator sum."
+  check: { kind: "test" }
+}

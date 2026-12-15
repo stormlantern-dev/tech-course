@@ -1,0 +1,7 @@
+{
+  title: "Option"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`oldest`: keep the best so far in a `let mut best: Option<u32> = None;` and `match` on it inside a `for` loop over `ages`. `divide`: `if b == 0 { ... } else { ... }`. `second`: `get` returns an `Option<&i32>`, `copied()` turns it into an `Option<i32>`. `first_plus_last`: `?` after `values.first()` gives you the `&i32` or returns `None` for you."
+  check: { kind: "test" }
+}

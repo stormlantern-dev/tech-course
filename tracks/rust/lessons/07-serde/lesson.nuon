@@ -1,7 +1,0 @@
-{
-  title: "Traits and derive: JSON with serde"
-  files: ["src/lib.rs"]
-  run: "cargo build"
-  hint: "Put `#[derive(Debug, PartialEq, Serialize, Deserialize)]` above `pub struct Lesson`. Then `to_json` is `serde_json::to_string(lesson).unwrap()`, and `from_json` is `serde_json::from_str(text)`: its error type is already `serde_json::Error`."
-  check: { kind: "test" }
-}

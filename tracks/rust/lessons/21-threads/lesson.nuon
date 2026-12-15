@@ -1,0 +1,7 @@
+{
+  title: "Threads and channels"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`parallel_sum`: an empty slice is 0; otherwise pick a chunk size that makes at most `parts` chunks, spawn one scoped thread per chunk, keep the handles in a `Vec`, and only then join them. `squares`: move the sender into the spawned thread; the receiver's loop ends when that thread is done. `count_together`: clone the `Arc` once per thread, before the `move` closure."
+  check: { kind: "test" }
+}

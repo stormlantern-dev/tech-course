@@ -1,0 +1,7 @@
+{
+  title: "Enums and match"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`match self` needs an arm for every variant, `Shape::Point` too. In `Shape::Circle { radius } => ...`, `radius` is a `&f64`: `*radius` is the number. For `classify`, `match n` with an arm `0 => ...`, a range `1..=9 => ...`, a guard `x if x < 0 => ...`, and `_` for the rest; the arms are tried from the top."
+  check: { kind: "test" }
+}

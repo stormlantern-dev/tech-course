@@ -1,0 +1,7 @@
+{
+  title: "Custom error types"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`fmt` is a `match self` with one `write!(f, ...)` per variant. `impl Error for ConfigError {}` needs no body. In `parse_setting`, turn the `Option` from `split_once('=')` into a `Result` with `ok_or_else`, and let `?` after `parse()` do the conversion your `From` impl allows. `sum_settings` walks `text.lines()` and uses `?` on `parse_setting`."
+  check: { kind: "test" }
+}

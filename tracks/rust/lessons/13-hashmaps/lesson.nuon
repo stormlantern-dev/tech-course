@@ -1,0 +1,7 @@
+{
+  title: "HashMap and HashSet"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`word_count`: loop over `text.split_whitespace()` and do `*counts.entry(w.to_lowercase()).or_insert(0) += 1;`. `has_duplicates` and `first_repeated`: keep a `HashSet` of what you have seen; `insert` returns `false` when the value was already there. In `first_repeated`, `s.chars().find(...)` with a closure that inserts into the set does it in one line. `index_by_length`: `map.entry(w.chars().count()).or_insert(Vec::new()).push(w.to_string());`."
+  check: { kind: "test" }
+}

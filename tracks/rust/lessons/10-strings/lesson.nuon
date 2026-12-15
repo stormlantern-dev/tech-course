@@ -1,0 +1,7 @@
+{
+  title: "Strings"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`first_word`: `trim` the text, then `find(char::is_whitespace)` gives the byte offset of the first space or tab, if any; slice up to it. `initials`: loop over `name.chars()` and remember whether the previous char was whitespace. `count_vowels`: `match c.to_ascii_lowercase()` with `'a' | 'e' | ...`. `price`: `cents / 100` and `cents % 100`, the second one formatted with `{:02}`."
+  check: { kind: "test" }
+}

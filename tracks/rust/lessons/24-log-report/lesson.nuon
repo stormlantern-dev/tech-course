@@ -1,0 +1,7 @@
+{
+  title: "Final assignment: a log report"
+  files: ["src/lib.rs", "src/main.rs"]
+  run: "cargo run"
+  hint: "Do `parse_line` first and check it alone: collect the fields into a `Vec<&str>`, compare its length with 5, then parse fields 3 and 4 with `map_err`/`ok_or_else` and `?`. In `analyze`, `let Ok(entry) = parse_line(line) else { ... }` counts the bad lines; count statuses and paths with `entry(..).or_insert(0)`, then sort the paths with `sort_by` and `then_with` (lesson 14) and `truncate`."
+  check: { kind: "test" }
+}

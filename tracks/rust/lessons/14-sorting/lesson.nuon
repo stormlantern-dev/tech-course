@@ -1,0 +1,7 @@
+{
+  title: "Sorting and comparing"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`sorted_desc`: sort a `values.to_vec()`, then `reverse()` it (or sort by `Reverse`). `by_length`: `sort_by(|a, b| a.len().cmp(&b.len()).then(a.cmp(b)))`. `top_words`: collect `counts.iter()` into a `Vec<(String, usize)>` with `map(|(w, c)| (w.clone(), *c))`, sort it with `b.1.cmp(&a.1)` first, then `truncate(n)`. `sort_scores`: `sort_by(|a, b| a.total_cmp(b))`."
+  check: { kind: "test" }
+}

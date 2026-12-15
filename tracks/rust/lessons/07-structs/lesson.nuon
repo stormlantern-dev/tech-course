@@ -1,0 +1,8 @@
+{
+  title: "Structs and methods"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "Inside a method, the fields are `self.width` and `self.height`; `Self { width, height }` builds a value with the field init shorthand. `can_hold` is true only when both comparisons are, so join them with `&&`. `increment` changes the counter, so it takes `&mut self`."
+  check: { kind: "test" }
+  clippy_allow: ["new_without_default"]
+}

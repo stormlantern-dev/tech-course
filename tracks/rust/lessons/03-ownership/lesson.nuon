@@ -1,7 +1,0 @@
-{
-  title: "Ownership and borrowing"
-  files: ["src/lib.rs"]
-  run: "cargo build"
-  hint: "`first_word`: `s.split_whitespace().next().unwrap_or(\"\")`. `greet_all`: loop with `for name in names` and `out.push(format!(\"Hello, {name}!\"))`. `add_suffix`: `word.push_str(suffix)` changes the `String` the `&mut` points at. `total_length`: `words.iter().map(|w| w.len()).sum()`."
-  check: { kind: "test" }
-}

@@ -14,7 +14,7 @@ Three tracks, each its own site and image:
 | --- | --- | --- |
 | [Nushell](tracks/nushell/) (11 lessons) | the terminal fills the page; `lesson` and `check { pipeline }` in Nushell | Nushell 0.117 |
 | [Go](tracks/go/) (28 lessons) | lesson pane, Monaco editor, terminal | Go 1.27 (`go run`, `go test`, `go vet`, `gofmt`), with Nushell as the shell |
-| [Rust](tracks/rust/) (7 lessons) | lesson pane, Monaco editor, terminal | Rust nightly (`cargo run`, `cargo test`, `cargo fmt`, clippy) compiled to WebAssembly, on Linux for wasm instead of unkernel, with Nushell as the shell |
+| [Rust](tracks/rust/) (24 lessons) | lesson pane, Monaco editor, terminal | Rust nightly (`cargo run`, `cargo test`, `cargo fmt`, clippy) compiled to WebAssembly, on Linux for wasm instead of unkernel, with Nushell as the shell |
 
 ```
 keypress → ghostty-web → pty.write() ─┐
@@ -135,6 +135,7 @@ Page parameters, for testing: `?shell=sh` (a POSIX shell instead of nu),
 ```nu
 nu tracks/nushell/test-lessons.nu            # every Nushell lesson's solution passes, wrong answers don't (host nu)
 nu tracks/go/test-lessons.nu                 # every Go lesson: solution passes, starter builds and fails, mutants caught (host Go, downloaded once)
+nu tracks/rust/test-lessons.nu               # every Rust lesson: the same, plus rustfmt and clippy (host cargo)
 node tests/guest.mjs --track nushell         # boot the image in Node, drive nu on a pty like a learner
 node tests/guest.mjs --track go              # the same for Go: lesson, check, save, go run, check, with timings
 node tests/ide.mjs                           # the Go page in a real browser: editor, Run, Check, files kept across a reload
@@ -162,6 +163,7 @@ The browser tests use the system's `/usr/bin/chromium` or
 | `tracks/nushell/rootfs/` | Nushell trainer and lessons (`opt/training/`), data files, config |
 | `tracks/go/rootfs/` | Go trainer (`opt/training/trainer.nu`), config |
 | `tracks/go/lessons/<nn>-<slug>/` | Go lessons: text, starter, solution, hidden checks ([LESSONS.md](tracks/go/LESSONS.md)) |
+| `tracks/rust/lessons/<nn>-<slug>/` | Rust lessons, the same layout ([LESSONS.md](tracks/rust/LESSONS.md), with what each lesson introduces) |
 | `tracks/<track>/test-lessons.nu` | the track's lesson tests |
 | `web/fonts/` | the terminal's Nerd Font (woff2 subsets, OFL) |
 | `scripts/` | image, cache, font and site builds, the dev server, a Node smoke test |
@@ -197,6 +199,11 @@ formatting does not matter.
 `starter/`, `solution/` and `check/`; three kinds of check (hidden tests,
 expected output, or tests the learner writes, run against mutants). See
 [tracks/go/LESSONS.md](tracks/go/LESSONS.md).
+
+**Rust:** the same layout and check kinds, with cargo; see
+[tracks/rust/LESSONS.md](tracks/rust/LESSONS.md). Its ledger says what
+each lesson introduces: an exercise may only need what its lesson or an
+earlier one taught.
 
 Run the track's `test-lessons.nu` after any change, and rebuild the image.
 
