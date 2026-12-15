@@ -28,8 +28,9 @@ Go track:  Monaco ── save via the guest ──▶ ~/course (a MemoryFs on th
            Monaco ◀── LSP over pipes ──▶ gopls serve (in the guest)
 ```
 
-In the Nushell track `check 1 { your pipeline }` runs your pipeline and
-compares its *structured* result with the expected one. In the Go track
+In the Nushell track you end your pipeline with `| check 1`, which
+compares its *structured* result with the expected one. A step that fails
+before it shows Nushell's own error. In the Go track
 you edit files in the editor; **Run** types `go run .` into the terminal,
 and **Check** (`check`) runs the lesson's hidden tests on your code with
 `go test -json` and shows which pass. Your Go files are kept in the

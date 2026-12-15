@@ -115,8 +115,8 @@ async function progressTests() {
 
   // 1. pass lessons 1 and 2, reload: 2/11 and continue at 3
   await boot(page);
-  await run(page, "check 1 { open data/services.csv | length }", "Lesson 1 done");
-  await run(page, "check 2 { open data/services.csv | select name port }", "Lesson 2 done");
+  await run(page, "open data/services.csv | length | check 1", "Lesson 1 done");
+  await run(page, "open data/services.csv | select name port | check 2", "Lesson 2 done");
   r.storedAfterTwo = JSON.parse(await stored());
   if (JSON.stringify(r.storedAfterTwo) !== JSON.stringify({ v: 1, passed: [1, 2], current: 3 })) fail(`stored ${JSON.stringify(r.storedAfterTwo)}`);
   if (await leaked()) fail("OSC visible before reload");
@@ -165,7 +165,7 @@ async function progressTests() {
   const errors2 = [];
   p2.on("pageerror", (e) => errors2.push(String(e)));
   await boot(p2);
-  await run(p2, "check 1 { open data/services.csv | length }", "Lesson 1 done");
+  await run(p2, "open data/services.csv | length | check 1", "Lesson 1 done");
   r.blockedStorage = { prompt: await promptProgress(p2), pageErrors: errors2 };
   if (r.blockedStorage.prompt !== "1/11" || errors2.length) fail(`blocked storage: ${JSON.stringify(r.blockedStorage)}`);
   await ctx2.close();
@@ -196,12 +196,12 @@ try {
 
     await waitForPrompt(page);
     t = Date.now();
-    await page.keyboard.type("check 1 { open data/services.csv | length }\n");
+    await page.keyboard.type("open data/services.csv | length | check 1\n");
     await waitForText(page, "Correct!");
     const checkMs = Date.now() - t;
 
     await waitForPrompt(page);
-    await page.keyboard.type("check 2 { open data/services.csv | select name }\n");
+    await page.keyboard.type("open data/services.csv | select name | check 2\n");
     await waitForText(page, "Not yet.");
 
     // Narrow the viewport to phone width after boot: the reflowed text must

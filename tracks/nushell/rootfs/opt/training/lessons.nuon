@@ -110,13 +110,21 @@ the rows in that group:
 
 > open data/services.csv | group-by language --to-table
 
-`each` runs a closure on every row and collects what it returns. A
-closure is `{|row| ... }`, and a record is `{key: value}`:
+`update` replaces the values of a column. Give it a closure and it
+runs once per row, with that row's value as `$in`, so the closure
+can be a small pipeline of its own:
 
-> [1 2 3] | each {|n| {n: $n, double: ($n * 2)} }'#
+> [[n]; [1] [2]] | update n { $in * 10 }
+
+`rename` gives the columns new names, in order:
+
+> [[a b]; [1 2]] | rename x y
+
+Build it step by step: run the pipeline after each `|` to see what
+flows through it.'#
     assignment: "Return a table with one row per `owner`, with the columns `owner` and `replicas` (that team's total replicas). Row order does not matter."
-    hint: "group-by owner --to-table | each {|g| {owner: $g.owner, replicas: ($g.items | get replicas | math sum)} }"
-    solution: "open data/services.csv | group-by owner --to-table | each {|g| {owner: $g.owner, replicas: ($g.items | get replicas | math sum)} }"
+    hint: "`group-by owner --to-table`, then `update items { get replicas | math sum }`, then `rename owner replicas`."
+    solution: "open data/services.csv | group-by owner --to-table | update items { get replicas | math sum } | rename owner replicas"
     check: {
       expected: [[owner, replicas]; [team-blue, 10], [team-green, 4], [team-red, 6]]
       compare: unordered
@@ -192,7 +200,7 @@ Nushell checks them for you:
 Inside the body a parameter is a variable (`$name`). A command
 defined at the prompt stays available until you leave the shell.
 Commands can span several lines: press Enter inside the braces.'#
-    assignment: "Define `slow-requests [ms: int]` that returns the `path` of every request in data/requests.json that took *more* than `ms` milliseconds, as a list. Then check it with: check 10 { slow-requests 300 }"
+    assignment: "Define `slow-requests [ms: int]` that returns the `path` of every request in data/requests.json that took *more* than `ms` milliseconds, as a list. Then check it with: slow-requests 300 | check 10"
     hint: "def slow-requests [ms: int] { open data/requests.json | where ms > $ms | get path }"
     setup: "def slow-requests [ms: int] { open data/requests.json | where ms > $ms | get path }"
     solution: "slow-requests 300"
@@ -212,7 +220,7 @@ Commands can span several lines: press Enter inside the braces.'#
 
 So your own commands fit between built-in ones, like `where` or
 `sort-by` do.'#
-    assignment: "Define `by-language [lang: string]` that takes a table of services from the pipeline and returns the names of those written in `lang`, as a list. Check it with: check 11 { open data/services.csv | by-language Go }"
+    assignment: "Define `by-language [lang: string]` that takes a table of services from the pipeline and returns the names of those written in `lang`, as a list. Check it with: open data/services.csv | by-language Go | check 11"
     hint: "def by-language [lang: string] { $in | where language == $lang | get name }"
     setup: "def by-language [lang: string] { $in | where language == $lang | get name }"
     solution: "open data/services.csv | by-language Go"

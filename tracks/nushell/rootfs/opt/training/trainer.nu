@@ -188,7 +188,7 @@ def lesson [
     if $solution {
         print $"\n  (paint yellow --bold 'A solution:')"
         if ($l.setup? | is-not-empty) { print $"    ($l.setup | nu-highlight)" }
-        print $"    check ($nr) { ($l.solution | nu-highlight) }\n"
+        print $"    ($'($l.solution) | check ($nr)' | nu-highlight)\n"
         return
     }
     let p = (course progress)
@@ -200,7 +200,7 @@ def lesson [
     print ""
     print ($"(paint green --bold 'Assignment:') (course inline $l.assignment)" | course wrap (course width))
     print ""
-    print ($"(paint sub 'Check your answer with') (paint peach $'check ($nr) { your pipeline }')(paint sub ', stuck? ')(paint peach $'lesson ($nr) --hint')" | course wrap (course width))
+    print ($"(paint sub 'Check your answer with') (paint peach $'your pipeline | check ($nr)')(paint sub ', stuck? ')(paint peach $'lesson ($nr) --hint')" | course wrap (course width))
     print ""
 }
 
@@ -215,18 +215,31 @@ def "course show" [value: any] {
     $text | lines | each {|line| $"    ($line)" } | str join "\n"
 }
 
-# Run your answer and compare its result with the lesson's expected result.
+# Compare your pipeline's result with the lesson's expected result.
 #
-# The closure's output is compared as *data*, not as text, so formatting
-# does not matter: a table with the right rows and columns is right.
+# Put `check` at the end of your pipeline. The result is compared as
+# *data*, not as text, so formatting does not matter: a table with the
+# right rows and columns is right. If a step before `check` fails, you
+# see Nushell's own error, with the place it went wrong.
 #
-# Example:
-#   check 1 { open data/services.csv | length }
+# Examples:
+#   open data/services.csv | length | check 1
+#   check 1 { open data/services.csv | length }   (also works)
 def check [
-    nr: int         # the lesson
-    answer: closure # your pipeline, in braces
+    nr: int           # the lesson
+    answer?: closure  # your pipeline, in braces, instead of piping into check
 ] {
+    # First, so that an error in the steps before `check` (also one raised
+    # while a stream is being read) reaches the learner as Nushell's own
+    # error, with its labels: never catch it here.
+    let piped = $in
     let l = (course lesson $nr)
+
+    if $answer == null and $piped == null {
+        print $"\n  (paint yellow --bold 'Nothing to check.') Put (paint peach $'check ($nr)') at the end of your pipeline:"
+        print $"    (paint peach $'your pipeline | check ($nr)')\n"
+        return
+    }
     let spec = $l.check
     let mode = ($spec.compare? | default "exact")
 
@@ -238,20 +251,15 @@ def check [
         }
     }
 
-    # Run the answer from the home directory, so that data/… paths work
-    # wherever the learner has cd'ed to.
-    let home = $env.HOME
-    let run = (try {
-        cd $home
-        { ok: true, value: (do $answer | course normalize) }
-    } catch {|e|
-        { ok: false, error: $e.msg }
-    })
-    if not $run.ok {
-        print $"\n  (paint red --bold '✗ Your pipeline failed:') ($run.error)\n"
-        return
+    # A closure runs from the home directory, so that data/… paths work
+    # wherever the learner has cd'ed to (`do` keeps the cd to itself). It
+    # is not caught either: its error is Nushell's own, as above.
+    let got = if $answer == null {
+        $piped | course normalize
+    } else {
+        let home = $env.HOME
+        do { cd $home; do $answer } | course normalize
     }
-    let got = $run.value
 
     # The json and csv lessons ask for text; parse it before comparing.
     let parsed = match $mode {
