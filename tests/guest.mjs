@@ -1,7 +1,7 @@
 // Boot a track's image in Node, start nu on a pty the way the page does,
 // and drive the course like a learner.
 //   nushell: wait for the welcome text, run `lesson 1`, a wrong and a
-//            right `check 1`, and `lesson`.
+//            right `… | check 1`, and `lesson`.
 //   go:      mount ~/course as the page does, `lesson 1`, a failing
 //            `check`, the solution written the way the editor saves,
 //            `go run .`, a passing `check`, then lesson 2 the same way,
@@ -81,10 +81,17 @@ if (TRACK === "go") {
 } else {
   welcomeMs = await waitFor("Welcome to the Nushell course!");
   await type("lesson 1", "Lesson 1");
-  await type("check 1 { 7 }", "Not yet");
-  await type("check 1 { open data/services.csv | length }", "Correct");
+  await type("7 | check 1", "Not yet");
+  await type("open data/services.csv | length | check 1", "Correct");
+  // Elsewhere, a piped answer runs where it is typed (Nushell's own error
+  // names the path); an answer in braces still runs from home.
   await type("cd /tmp", "/tmp");
+  await type("open data/services.csv | length | check 1", "/tmp/data/services.csv");
   await type("check 1 { open data/services.csv | length }", "Correct");
+  // A failing step keeps Nushell's own error, labels included.
+  await type("cd ~", "~");
+  await type("def by-language [lang: string] { $in | where lang == $lang | get name }", "❯");
+  await type("open data/services.csv | by-language Go | check 11", "did you mean 'language'?");
   await type("lesson", "1 of 11 done");
   await type("$env.TERM", "xterm-256color");
 }

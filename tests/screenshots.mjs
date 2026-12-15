@@ -16,7 +16,7 @@ const opt = (name, def) => {
 const label = opt("--label", "now");
 const exe = opt("--exe", "/usr/bin/chromium");
 const ci = args.indexOf("--commands");
-const commands = ci >= 0 ? args.slice(ci + 1) : ["lesson 1", "ls data", "open data/services.csv | first 3", "check 1 { 7 }"];
+const commands = ci >= 0 ? args.slice(ci + 1) : ["lesson 1", "ls data", "open data/services.csv | first 3", "7 | check 1"];
 const port = 19000 + Math.floor(Math.random() * 1000);
 
 const server = spawn(process.execPath, ["scripts/serve.mjs", "dist/nushell", "--port", String(port)], { stdio: ["ignore", "pipe", "inherit"] });
