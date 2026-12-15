@@ -2191,7 +2191,7 @@ What it takes from the prototype, and what is new:
 - **The terminal size.** The guest got the size from before the lesson pane
   appeared (137 columns against 89), so the right prompt wrapped. main.js
   now fits again before boot and resends the size once connected.
-- **Seven lessons**: hello (output), variables and functions, ownership and
+- **Seven lessons** (24 since 2026-12-15, below): hello (output), variables and functions, ownership and
   borrowing, structs/enums/match, Option/Result/`?`, a crate (rand,
   `cargo add`), traits and derive with serde. Solutions pass and starters
   fail on the host (rustc 1.94) and in the browser.
@@ -2233,6 +2233,58 @@ Not done yet, all for publishing:
 - The wali archive as a release asset, its URL in the pin.
 - A release tag here, then the blog's `lessons.json` and the Learning tab.
 - Not tried: Safari (no Safari here), phones (2 GiB guest memory).
+
+### 24 lessons instead of 7 (2026-12-15)
+
+An adversarial read of the seven lessons, by us and by a subagent reading
+as a Java/Kotlin developer new to Rust, each finding checked against the
+files: lessons 3, 5 and 6 could only be solved with the hint, which gave
+away `for`, `if`, `Vec`, String methods and iterators that no lesson had
+taught; Option and closures were used two lessons before they came; and
+a few claims were wrong (`&str` "accepts a `String`", `Copy` "for small
+values", `?` "returns `Err(e)`", std derives as proc macros, the lesson 4
+hint's `match` missed a variant).
+
+Now 24 lessons, in tracks/rust/LESSONS.md with a ledger of what each one
+introduces; an exercise may only need its own lesson's row and earlier
+ones. The old lessons are 5 (ownership), 7 and 8 (structs; enums), 11
+(Result), 22 (rand) and 23 (serde); their exercises moved to the lessons
+that teach what they need. Lesson 15 is a `tests` lesson as in the Go
+track: the learner writes integration tests in `tests/`, which must pass
+on `check/impl` and fail on four mutants.
+
+- **Progress.** Lesson ids are the progress keys, so v0.3.0's progress
+  would tick the wrong lessons. `track.nuon`'s `progress_version` (2 for
+  Rust, 1 by default) replaces the page's fixed version: the Rust track
+  drops old progress, the other tracks keep theirs. Files are kept per
+  slug; 01-hello and 02-variables keep theirs, the other old slugs stay
+  unused in localStorage.
+- **Host tests.** `tracks/rust/test-lessons.nu`: every solution passes
+  `check`, every starter builds and fails, starter and solution are
+  rustfmt-clean, the solution has no clippy warnings. Host cargo (stable)
+  with `RUSTC_BOOTSTRAP=1` for libtest's JSON output. CI runs it before the
+  browser test.
+- **clippy_allow.** The solution is what `lesson N --solution` shows, so
+  it is written the way the lesson teaches. Where clippy wants something
+  not taught yet (`is_multiple_of` in lesson 3, `mem::swap` in 5, `Default`
+  for `Counter::new` in 7), the lesson lists that lint in `clippy_allow`.
+- **Review.** After writing, a fresh subagent read all 24 lessons as a
+  learner; its findings (no `()`/`Ok(())` before the log report needed it,
+  `max_by_key` returning the last of equal maxima, a `pub use` that
+  `check` would throw away, among others) were checked and fixed.
+
+`tests/rust.mjs` on the 24 lessons, Firefox (Chromium passes the same):
+
+| lessons | check on the starter (fails) | check on the solution (passes) |
+|---|---|---|
+| 1–14, 16–21 | 2.5–3.5 s | 2.3–4.5 s |
+| 15 modules and tests | 15.0 s | 15.0 s (the tests run on impl and 4 mutants) |
+| 22 rand | 3.5 s | 11.3 s (rand's first build) |
+| 23 serde | 29.5 s (serde's first build) | 3.3 s |
+| 24 log report | 4.5 s | 5.8 s |
+
+Threads (lesson 21: `thread::scope`, mpsc, `Arc<Mutex>`) work on the
+machine's one CPU. After a reload: "all 24 lessons done", files back.
 
 ### Our own kernel build (2026-12-14)
 
