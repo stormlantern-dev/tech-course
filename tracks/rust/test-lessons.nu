@@ -76,7 +76,10 @@ def main [...only: int] {
         # No clippy warnings in the solution (the course ships clippy).
         let tmp = (mktemp --directory)
         cp -r ...(glob ($d | path join solution "*")) $tmp
-        let c = (with-env $cenv { cd $tmp; ^cargo clippy --quiet --all-targets -- -D warnings | complete })
+        # lesson.nuon's clippy_allow: lints whose fix the learner has not
+        # been taught yet (`is_multiple_of` in lesson 3, say).
+        let allow = ($meta.clippy_allow? | default [] | each {|l| [-A $"clippy::($l)"] } | flatten)
+        let c = (with-env $cenv { cd $tmp; ^cargo clippy --quiet --all-targets -- -D warnings ...$allow | complete })
         if $c.exit_code != 0 { $failures = ($failures | append $"($slug) solution has clippy warnings: ($c.stderr | str substring 0..600)") }
         rm -rf $tmp
 

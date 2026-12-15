@@ -1,0 +1,7 @@
+{
+  title: "Modules and tests"
+  files: ["tests/slugify.rs", "src/text.rs", "src/lib.rs"]
+  run: "cargo test"
+  hint: "Write one `#[test]` function per rule, each with an input that only a correct `slugify` gets right: an uppercase letter (`\"Rust\"`), a run of several separators between two words, separators at the start and at the end, a digit. Each is one `assert_eq!(slugify(...), \"...\");`. Run `cargo test` to see them pass, then `check`."
+  check: { kind: "tests" }
+}

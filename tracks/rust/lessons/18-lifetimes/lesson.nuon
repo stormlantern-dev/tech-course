@@ -1,0 +1,7 @@
+{
+  title: "Lifetimes"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`longest` compares `.len()` and returns one of its two arguments. `split_name`: `trim` first, then `split_once(' ')` gives `Some((first, rest))` or `None` (one word). `longest_word`: start from `\"\"` and walk `self.text.split_whitespace()`, keeping a word only when it is strictly longer."
+  check: { kind: "test" }
+}

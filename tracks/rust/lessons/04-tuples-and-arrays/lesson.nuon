@@ -1,0 +1,7 @@
+{
+  title: "Tuples and arrays"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "For `min_max`, start both with `values[0]` in `let mut` variables and update them in a `for v in values` loop. `average` needs the length as a float: `values.len() as f64`. `swap` can destructure with `let (n, flag) = pair;` and return a new tuple."
+  check: { kind: "test" }
+}

@@ -1,0 +1,7 @@
+{
+  title: "Traits"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`fmt` is one line: `write!(f, \"({}, {})\", self.x, self.y)`. `from` builds `Point { x: t.0, y: t.1 }`. `Square`'s `area` is `self.side * self.side`; `Circle`'s uses `std::f64::consts::PI`. In `Circle`'s `describe`, write `format!(\"a circle with radius {}\", self.radius)`: a `{name}` in a format string can only name a variable, not `self.radius`."
+  check: { kind: "test" }
+}

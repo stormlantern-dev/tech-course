@@ -173,6 +173,11 @@ jobs:
           tar -xzf nu.tar.gz -C "$HOME/.local/bin" --strip-components=1 "nu-${NU_VERSION}-${NU_ARCH}-unknown-linux-musl/nu"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
+      # The runner's stable Rust (with rustfmt and clippy) is enough here:
+      # every solution passes, every starter builds and fails.
+      - name: Lesson tests on the host
+        run: nu tracks/rust/test-lessons.nu
+
       - name: Are the system inputs published?
         id: pin
         run: |

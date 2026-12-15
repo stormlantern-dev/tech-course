@@ -437,7 +437,8 @@ def "course check-tests" [l: record, work: path] {
         course show-tests ($r.tests | where event == "failed")
         return false
     }
-    print $"\n  (paint green '✓') your ($r.tests | length) tests pass on the real code"
+    let n = ($r.tests | length)
+    print $"\n  (paint green '✓') (if $n == 1 { 'your test passes' } else { $'your ($n) tests pass' }) on the real code"
     let mutants = (ls ($l.dir | path join check mutants) | where type == dir | get name | sort)
     mut caught = 0
     for m in $mutants {

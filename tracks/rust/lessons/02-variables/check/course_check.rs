@@ -2,9 +2,18 @@ use variables::*;
 
 #[test]
 fn converts_celsius() {
-    for (c, want) in [(0, 32.0), (100, 212.0), (21, 69.8), (-40, -40.0), (37, 98.6)] {
+    for (c, want) in [
+        (0, 32.0),
+        (100, 212.0),
+        (21, 69.8),
+        (-40, -40.0),
+        (37, 98.6),
+    ] {
         let got = celsius_to_fahrenheit(c);
-        assert!((got - want).abs() < 1e-9, "celsius_to_fahrenheit({c}) = {got}, want {want}");
+        assert!(
+            (got - want).abs() < 1e-9,
+            "celsius_to_fahrenheit({c}) = {got}, want {want}"
+        );
     }
 }
 

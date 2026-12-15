@@ -1,0 +1,7 @@
+{
+  title: "Vectors and slices"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "Start the results with `let mut out = Vec::new();`, `push` into it in a `for` loop, and end with `out`. Looping over a slice parameter gives references: in `evens`, `*n` is the number itself; in `double_all`, `*n *= 2` changes it in place."
+  check: { kind: "test" }
+}

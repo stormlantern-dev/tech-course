@@ -1,0 +1,8 @@
+{
+  title: "Ownership and borrowing"
+  files: ["src/lib.rs"]
+  run: "cargo build"
+  hint: "`add_suffix`: `push_str` changes the `String` that `word` points at. `swap_values`: copy both numbers out with `*a` and `*b` into variables first, then assign them back through `*a = ...`. `shout`: `to_uppercase()` gives a new `String`, and `+ \"!\"` appends. `longer`: compare `.len()` and return `.to_string()` of the winner."
+  check: { kind: "test" }
+  clippy_allow: ["manual_swap"]
+}

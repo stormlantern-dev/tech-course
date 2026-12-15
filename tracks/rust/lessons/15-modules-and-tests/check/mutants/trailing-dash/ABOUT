@@ -1,0 +1,1 @@
+slugify leaves a "-" at the end when the input ends in a separator
