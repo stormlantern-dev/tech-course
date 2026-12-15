@@ -282,7 +282,7 @@ def build-wali-track [root: path, track: record, out: path, wali: path, url: str
     let out = ($out | path expand)
     let wali = ($wali | path expand)
     for f in ["runtime/dist/index.js" "runtime/dist/worker.js" "runtime/vmlinux.wasm" "initramfs.cpio.gz" "rustdisk/manifest.json"] {
-        if not ($wali | path join $f | path exists) { error make { msg: $"($wali)/($f) missing: the wali inputs (see build-wali-track in scripts/build-site.nu)" } }
+        if not ($wali | path join $f | path exists) { error make { msg: $"($wali)/($f) missing: the wali inputs \(see build-wali-track in scripts/build-site.nu\)" } }
     }
     let stage = $"($out).stage"
     rm -rf $out $stage
