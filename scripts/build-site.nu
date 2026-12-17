@@ -114,7 +114,7 @@ def main [
     --site-url-from-track      # each track's site.url from track.nuon
     --out: path                # default dist/<track>
     --image: path              # default build/<track>.erofs
-    --wali: path               # runtime "wali" (Rust): its inputs, default build/wali
+    --wali: path               # runtime "wali": the track's inputs, default build/wali (Rust) or build/wali-nushell
 ] {
     let root = ($env.FILE_PWD | path dirname)
     cd $root
@@ -129,7 +129,7 @@ def main [
         let cfg = (open $"tracks/($t)/track.nuon")
         let url = if $site_url_from_track { $cfg.site.url } else { $site_url | default ($env.SITE_URL? | default "") }
         if ($cfg.runtime? | default "unkernel") == "wali" {
-            (build-wali-track $root $cfg ($out | default $"dist/($t)") ($wali | default "build/wali") $url)
+            (build-wali-track $root $cfg ($out | default $"dist/($t)") ($wali | default (wali-dir $cfg)) $url)
         } else {
             (build-track $root $cfg ($out | default $"dist/($t)") ($image | default $"build/($t).erofs") $url $with_alpine)
         }
@@ -265,46 +265,69 @@ def build-track [root: path, track: record, out: path, image: path, url: string,
     print $"($track.id): build ($build) in ($out | path relative-to $root): ($names | values | str join ', ')"
 }
 
-# A track on the "wali" runtime (Rust, web/wali.js). Its system is not an
-# erofs image but four inputs from the toolchain build, in `wali`:
+# Where a wali track's inputs are: build/wali for the Rust track (pinned as
+# `wali` in image/pins.nuon), build/wali-nushell for a track with
+# `wali_inputs: "wali_nushell"` in its track.nuon (pinned under that name).
+def wali-dir [track: record] {
+    let key = ($track.wali_inputs? | default "wali")
+    $"build/($key | str replace --all '_' '-')"
+}
+
+# A track on the "wali" runtime (Rust and Nushell, web/wali.js). Its system
+# is not an erofs image but inputs from the toolchain build, in `wali`:
 #
 #   runtime/       dist/index.js, dist/worker.js (the runtime), vmlinux.wasm
 #                  (the kernel, found by dist/index.js at ../vmlinux.wasm),
 #                  LICENSE*, SOURCES.md
-#   initramfs.cpio.gz   the guest's root: init, nu, cargo config, vendored crates
-#   rustdisk/      manifest.json and c/<hash>.gz: the toolchain disk in chunks
+#   initramfs.cpio.gz   the guest's root. Rust: init, cargo config, vendored
+#                  crates. Nushell: init and nu itself.
+#   rustdisk/      (Rust) manifest.json and c/<hash>.gz: the toolchain disk
+#                  in chunks, with nu
+#   disk/          (Nushell) the same for a disk with only nu on it, which
+#                  init mounts at /opt/wali/nu. nu is not in the initramfs:
+#                  that stays in guest memory, a disk's file pages do not.
 #
-# The track's own files (trainer, lessons, shell setup) go in a second,
-# small archive, so a lesson change does not touch the big ones. Every name
-# changes with its content, as for the other tracks; the toolchain's chunks
-# are named by their content already and share one directory across builds.
+# The track's own files (trainer, lessons, shell setup, and the learner's
+# home directory: tracks/<id>/rootfs/home/user becomes /root) go in a
+# second, small archive, so a lesson change does not touch the big ones.
+# Every name changes with its content, as for the other tracks; the
+# toolchain's chunks are named by their content already and share one
+# directory across builds.
 def build-wali-track [root: path, track: record, out: path, wali: path, url: string] {
     let out = ($out | path expand)
     let wali = ($wali | path expand)
-    for f in ["runtime/dist/index.js" "runtime/dist/worker.js" "runtime/vmlinux.wasm" "initramfs.cpio.gz" "rustdisk/manifest.json"] {
+    # The disk's directory, here and in the site: rustdisk/ or disk/.
+    let disk_dir = (["rustdisk" "disk"] | where {|d| $wali | path join $d manifest.json | path exists } | get 0?)
+    let has_disk = ($disk_dir != null)
+    let ide = ($track.layout == "ide")
+    for f in ["runtime/dist/index.js" "runtime/dist/worker.js" "runtime/vmlinux.wasm" "initramfs.cpio.gz"] {
         if not ($wali | path join $f | path exists) { error make { msg: $"($wali)/($f) missing: the wali inputs \(see build-wali-track in scripts/build-site.nu\)" } }
     }
     let stage = $"($out).stage"
     rm -rf $out $stage
-    mkdir $out $stage $"($out)/vendor" $"($out)/distros" $"($out)/rustdisk/c"
+    mkdir $out $stage $"($out)/vendor" $"($out)/distros"
+    if $has_disk { mkdir $"($out)/($disk_dir)/c" }
     mkdir $"($stage)/ghostty-web" $"($stage)/app"
     let gw = "node_modules/ghostty-web"
     cp $"($gw)/dist/ghostty-web.js" $"($gw)/dist/ghostty-vt.wasm" $"($gw)/LICENSE" $"($gw)/dist/__vite-browser-external-2447137e.js" $"($stage)/ghostty-web/"
     cp -r web/fonts $"($stage)/fonts"
-    stage-monaco $"($stage)/monaco"
+    if $ide { stage-monaco $"($stage)/monaco" }
     cp -r $"($wali)/runtime" $"($stage)/wali-runtime"
 
     let fonts = $"fonts-(dir-hash $"($stage)/fonts")"
     mv $"($stage)/fonts" $"($out)/($fonts)"
     cp web/main.js web/ide.js web/lsp.js web/style.css web/wali.js web/course-fs.js $"($stage)/app/"
-    lessons-json $"tracks/($track.id)/lessons" $track | save --raw $"($stage)/app/lessons.json"
+    if $ide { lessons-json $"tracks/($track.id)/lessons" $track | save --raw $"($stage)/app/lessons.json" }
     replace-in $"($stage)/app/style.css" 'url("./fonts/' $"url\(\"../($fonts)/"
     let app = $"app-(dir-hash $"($stage)/app")"
     mv $"($stage)/app" $"($out)/($app)"
     let ghostty = $"vendor/ghostty-web-(dir-hash $"($stage)/ghostty-web")"
     mv $"($stage)/ghostty-web" $"($out)/($ghostty)"
-    let monaco = $"vendor/monaco-(dir-hash $"($stage)/monaco")"
-    mv $"($stage)/monaco" $"($out)/($monaco)"
+    let monaco = if $ide {
+        let m = $"vendor/monaco-(dir-hash $"($stage)/monaco")"
+        mv $"($stage)/monaco" $"($out)/($m)"
+        $m
+    } else { null }
     let runtime = $"vendor/wali-runtime-(dir-hash $"($stage)/wali-runtime")"
     mv $"($stage)/wali-runtime" $"($out)/($runtime)"
 
@@ -312,41 +335,53 @@ def build-wali-track [root: path, track: record, out: path, wali: path, url: str
     let initramfs = $"distros/initramfs-(open --raw $"($wali)/initramfs.cpio.gz" | hash sha256 | str substring 0..11).cpio.gz"
     cp $"($wali)/initramfs.cpio.gz" $"($out)/($initramfs)"
     let t = $"tracks/($track.id)"
-    (node scripts/mk-cpio.mjs $"($stage)/course.cpio"
-        $"($t)/rootfs/opt/training:opt/training"
-        $"($t)/lessons:opt/training/lessons"
-        "tracks/common/rootfs/opt/course:opt/course"
-        $"($t)/rootfs/opt/wali:opt/wali")
+    let maps = [
+        [$"($t)/rootfs/opt/training" "opt/training"]
+        [$"($t)/lessons" "opt/training/lessons"]
+        ["tracks/common/rootfs/opt/course" "opt/course"]
+        [$"($t)/rootfs/opt/wali" "opt/wali"]
+        [$"($t)/rootfs/home/user" "root"]
+    ] | where {|m| $m.0 | path exists } | each {|m| $"($m.0):($m.1)" }
+    node scripts/mk-cpio.mjs $"($stage)/course.cpio" ...$maps
     let course = $"distros/course-(open --raw $"($stage)/course.cpio" | hash sha256 | str substring 0..11).cpio"
     mv $"($stage)/course.cpio" $"($out)/($course)"
 
     # The toolchain disk: the chunks its manifest names, and the manifest
     # under a name of its own.
-    let man = (open $"($wali)/rustdisk/manifest.json")
-    for h in ($man.chunks | where $it != null | uniq) {
-        cp $"($wali)/rustdisk/c/($h).gz" $"($out)/rustdisk/c/"
-    }
-    let manifest = $"rustdisk/manifest-(open --raw $"($wali)/rustdisk/manifest.json" | hash sha256 | str substring 0..11).json"
-    cp $"($wali)/rustdisk/manifest.json" $"($out)/($manifest)"
+    let manifest = if $has_disk {
+        let man = (open $"($wali)/($disk_dir)/manifest.json")
+        for h in ($man.chunks | where $it != null | uniq) {
+            cp $"($wali)/($disk_dir)/c/($h).gz" $"($out)/($disk_dir)/c/"
+        }
+        let m = $"($disk_dir)/manifest-(open --raw $"($wali)/($disk_dir)/manifest.json" | hash sha256 | str substring 0..11).json"
+        cp $"($wali)/($disk_dir)/manifest.json" $"($out)/($m)"
+        $m
+    } else { null }
     rm -rf $stage
 
-    let names = { app: $app, fonts: $fonts, ghostty: $ghostty, monaco: $monaco, runtime: $runtime, initramfs: $initramfs, course: $course, rustdisk: $manifest }
+    let names = (
+        { app: $app, fonts: $fonts, ghostty: $ghostty }
+        | merge (if $ide { { monaco: $monaco } } else { {} })
+        | merge { runtime: $runtime, initramfs: $initramfs, course: $course }
+        | merge (if $has_disk { { $disk_dir: $manifest } } else { {} })
+    )
     let build = ($names | to json --raw | hash sha256 | str substring 0..11)
     cp web/index.html web/sw.js LICENSE NOTICE.md $out
     replace-in $"($out)/sw.js" "const ISOLATE = false;" "const ISOLATE = true;"
     if $track.site.og_image != null { cp $"tracks/($track.id)/($track.site.og_image)" $"($out)/og-image.jpg" }
     let html = $"($out)/index.html"
-    let page = ($track | select id layout runtime memory_mib progress_key osc_app state_dir editor | insert progress_version ($track.progress_version? | default 1) | to json --raw | esc-html)
-    let assets = ({ initramfs: $"./($initramfs)", course: $"./($course)", rustdisk: $"./($manifest)" } | to json --raw | esc-html)
+    let page = ($track | select --optional id layout runtime memory_mib progress_key osc_app state_dir editor | insert progress_version ($track.progress_version? | default 1) | to json --raw | esc-html)
+    let assets = ({ initramfs: $"./($initramfs)", course: $"./($course)" } | merge (if $disk_dir == "rustdisk" { { rustdisk: $"./($manifest)" } } else if $disk_dir == "disk" { { disk: $"./($manifest)", mount: "/opt/wali/nu" } } else { {} }) | to json --raw | esc-html)
     replace-in $html '<meta name="course-track" content="{}">' ([
         $'<meta name="course-track" content="($page)">'
         $'  <meta name="course-wali" content="($assets)">'
+    ] | append (if $ide { [
         $'  <meta name="course-monaco" content="./($monaco)/">'
         $'  <meta name="course-lessons" content="./($app)/lessons.json">'
-    ] | str join "\n")
+    ] } else { [] }) | str join "\n")
     # What the Service Worker keeps: this build's directories and archives
     # (the toolchain's chunks have a cache of their own, web/wali.js).
-    let keep = ([$app $fonts $ghostty $monaco $runtime] | each {|n| $"($n)/" } | append [$initramfs $course] | str join ",")
+    let keep = ([$app $fonts $ghostty $monaco $runtime] | compact | each {|n| $"($n)/" } | append [$initramfs $course] | str join ",")
     replace-in $html '<meta name="course-files" content="">' $'<meta name="course-files" content="($keep)">'
     replace-in $html '<title>Nushell course</title>' $"<title>($track.title | esc-html)</title>"
     replace-in $html '<span class="title">Nushell course</span>' $'<span class="title">($track.title | esc-html)</span>'

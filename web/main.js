@@ -1,8 +1,8 @@
 // Boots a course track: ghostty-web draws the terminal, unkernel runs
 // Linux in WebAssembly, and Nushell runs on a pty in that Linux. Tracks with
 // the "ide" layout (Go, Rust) add a lesson pane and an editor (ide.js).
-// The Rust track (runtime: "wali") boots another kernel instead (wali.js),
-// with Nushell on its console.
+// The Rust and Nushell tracks (runtime: "wali") boot another kernel instead
+// (wali.js), Linux compiled to wasm, with Nushell on its console.
 //
 // keypress → ghostty-web → pty.write() → unkernel (kernel worker) → nu
 // nu → pty.output → term.write() → ghostty-web renders
@@ -21,7 +21,7 @@ const params = new URLSearchParams(location.search);
 const TRACK = {
   id: "nushell",
   layout: "terminal",
-  memory_mib: 256,
+  memory_mib: 128,
   progress_key: "lessons/nushell/progress",
   osc_app: "nushell-course",
   state_dir: ".local/share/nushell-course",
@@ -723,42 +723,50 @@ function connect(term, fit, keys, pty, ide, saved) {
   );
 }
 
-// The Rust track: the wali machine (wali.js), ~/course a CourseFS on this
-// page, and Nushell on the machine's console.
+// The wali machine (wali.js) with Nushell on its console. The IDE layout
+// (Rust) adds ~/course, a CourseFS on this page, and the editor; the
+// terminal layout (Nushell) only puts the saved progress back.
 async function mainWali(term, fit, keys) {
   const meta = (n) => document.querySelector(`meta[name="${n}"]`)?.content;
   const assets = JSON.parse(meta("course-wali") || "{}");
-  const [{ bootWali }, { CourseFS }] = await Promise.all([import("./wali.js"), import("./course-fs.js")]);
-  const filesKey = `${TRACK.progress_key.replace(/\/progress$/, "")}/files`;
-  const courseFs = new CourseFS({ storageKey: filesKey });
-  window.__courseFs = courseFs;
-  // Saved progress back where the trainer looks (COURSE_STATE is
-  // ~/course/.state, which CourseFS does not keep itself).
+  const { bootWali } = await import("./wali.js");
   const saved = loadProgress();
-  if (saved && (saved.passed.length || saved.current)) {
-    courseFs.writeFile(".state/progress.json", JSON.stringify(saved));
-    metrics.progressRestored = saved;
+  const restore = saved && (saved.passed.length || saved.current);
+  if (restore) metrics.progressRestored = saved;
+  let courseFs = null, ide = null, files = null;
+  if (TRACK.layout === "ide") {
+    const { CourseFS } = await import("./course-fs.js");
+    const filesKey = `${TRACK.progress_key.replace(/\/progress$/, "")}/files`;
+    courseFs = new CourseFS({ storageKey: filesKey });
+    window.__courseFs = courseFs;
+    // Saved progress back where the trainer looks (COURSE_STATE is
+    // ~/course/.state, which CourseFS does not keep itself).
+    if (restore) courseFs.writeFile(".state/progress.json", JSON.stringify(saved));
+    status("loading the editor…");
+    const { setupIde } = await import("./ide.js");
+    ide = await setupIde({
+      courseFs,
+      track: TRACK,
+      monacoBase: new URL(meta("course-monaco") ?? "./vendor/monaco/", location.href),
+      lessonsUrl: new URL(meta("course-lessons") ?? "./lessons.json", location.href),
+      status,
+      mark,
+    });
+    window.__ide = ide;
+    // The lesson pane and editor took room from the terminal: measure it
+    // again, so the guest starts with the size it really has.
+    fit.fit();
+  } else if (restore) {
+    // Where the trainer keeps progress (HOME is /root), in an archive the
+    // kernel unpacks before nu starts: the banner and prompt show it at once.
+    files = { [`root/${TRACK.state_dir}/progress.json`]: JSON.stringify(saved) };
   }
-  status("loading the editor…");
-  const { setupIde } = await import("./ide.js");
-  const ide = await setupIde({
-    courseFs,
-    track: TRACK,
-    monacoBase: new URL(meta("course-monaco") ?? "./vendor/monaco/", location.href),
-    lessonsUrl: new URL(meta("course-lessons") ?? "./lessons.json", location.href),
-    status,
-    mark,
-  });
-  window.__ide = ide;
-  // The lesson pane and editor took room from the terminal: measure it
-  // again, so the guest starts with the size it really has.
-  fit.fit();
-  const pty = await bootWali({ assets, courseFs, cols: term.cols, rows: term.rows, memoryMiB: MEM, status, mark });
+  const pty = await bootWali({ assets, courseFs, files, host: TRACK.id, cols: term.cols, rows: term.rows, memoryMiB: MEM, status, mark });
   window.__machine = pty.machine;
-  metrics.disk = pty.disk.stats;
+  if (pty.disk) metrics.disk = pty.disk.stats;
   connect(term, fit, keys, pty, ide, saved);
   // The rest of the toolchain into Cache Storage, once the shell runs.
-  if (params.get("prefetch") !== "0") setTimeout(() => pty.disk.prefetch(), 3000);
+  if (pty.disk && params.get("prefetch") !== "0") setTimeout(() => pty.disk.prefetch(), 3000);
 }
 
 // Errors that mean this page's files and the server's no longer match:

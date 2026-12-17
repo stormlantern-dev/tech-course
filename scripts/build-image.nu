@@ -7,8 +7,11 @@
 # building every lesson with the image's own toolchain in an arm64
 # container (scripts/warm-go-cache.sh).
 #
-#   nu scripts/build-image.nu                 # the nushell track
 #   nu scripts/build-image.nu --track go
+#
+# Only the unkernel tracks (Go) have an image. The Nushell and Rust tracks
+# run on the wali runtime, whose inputs are pinned archives
+# (scripts/wali-inputs.nu); until v0.4.0 the Nushell track was built here.
 #
 # Needs podman (rootless is fine) and network access for the first run;
 # for the Go track also arm64 containers: native on an arm64 host,
@@ -148,7 +151,7 @@ def pack [box: string, opts: list<string>, track: record, image_id: string, dest
 }
 
 def main [
-    --track: string = "nushell"
+    --track: string = "go"
     --lessons: path   # another lessons directory (trying the build with a few lessons)
 ] {
     let root = ($env.FILE_PWD | path dirname)
@@ -157,6 +160,9 @@ def main [
     let tdir = ($root | path join tracks $track)
     if not ($tdir | path join track.nuon | path exists) { error make { msg: $"no track ($track) in tracks/" } }
     let t = (open ($tdir | path join track.nuon))
+    if ($t.runtime? | default "unkernel") != "unkernel" {
+        error make { msg: $"track ($track) runs on ($t.runtime), which has no image: see scripts/wali-inputs.nu" }
+    }
     # One container per build (pid): two checkouts can build at once.
     let box = $"course-image-build-($track)-($nu.pid)"
     mkdir build/cache

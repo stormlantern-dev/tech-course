@@ -1,6 +1,8 @@
 // The Service Worker cache (web/sw.js), measured from the server's log:
 //   1. first visit: what the server sends (each file once, the image
-//      whole, the kernel worker's fetches included)
+//      whole, the kernel worker's fetches included; on wali, the course
+//      archive is the "image" and the visit includes the one reload that
+//      makes the page cross-origin isolated)
 //   2. second visit, same browser profile: only the page itself
 //   3. offline: the course still starts
 //   4. a new build (another image name): its files come down, the old
@@ -8,7 +10,7 @@
 // Served under /lessons/<track>/, as on the blog, so the worker's scope is
 // a subpath.
 //
-//   nu scripts/build-site.nu --track go && node tests/sw.mjs [--track go] [--browser chromium|firefox]
+//   nu scripts/build-site.nu --track go && node tests/sw.mjs [--track go|nushell] [--browser chromium|firefox]
 import { spawn } from "node:child_process";
 import { cpSync, mkdtempSync, renameSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -85,9 +87,9 @@ try {
 
   // A new build: the image under another name, index.html pointing at it.
   const html = readFileSync(site + "/index.html", "utf8");
-  const old = /distros\/course-([0-9a-f]{12})\.erofs/.exec(html)[1];
+  const [, old, ext] = /distros\/course-([0-9a-f]{12})\.(erofs|cpio)/.exec(html);
   const neu = "0123456789ab";
-  renameSync(`${site}/distros/course-${old}.erofs`, `${site}/distros/course-${neu}.erofs`);
+  renameSync(`${site}/distros/course-${old}.${ext}`, `${site}/distros/course-${neu}.${ext}`);
   writeFileSync(site + "/index.html", html.replaceAll(old, neu));
   result.newBuild = await visit("new build");
   const page = await context.newPage();
@@ -99,7 +101,7 @@ try {
   await page.close();
 
   result.consoleErrors = errors;
-  const imageGets = result.first.files.filter((f) => f.includes(".erofs"));
+  const imageGets = result.first.files.filter((f) => f.includes(`/distros/course-${old}.`));
   for (const v of [result.first, result.second, result.newBuild]) v.files = v.files.length > 12 ? [...v.files.slice(0, 12), `… ${v.files.length - 12} more`] : v.files;
   console.log(JSON.stringify(result, null, 2));
 
@@ -108,7 +110,7 @@ try {
   const secondFiles = lines.length && result.second.files.filter((f) => !/ \/(index\.html)?$| \/sw\.js$/.test(f));
   if (secondFiles.length) problems.push("second visit downloaded: " + secondFiles.join(", "));
   if (result.offline.error) problems.push("offline: " + result.offline.error);
-  if (!result.newBuild.files.some((f) => f.includes(`course-${neu}.erofs`))) problems.push("new build's image not fetched");
+  if (!result.newBuild.files.some((f) => f.includes(`course-${neu}.${ext}`))) problems.push("new build's image not fetched");
   if (result.cachedAfterNewBuild.some((p) => p.includes(old))) problems.push("old image still cached: " + result.cachedAfterNewBuild);
   if (imageGets.length !== 1) problems.push("first visit fetched the image " + imageGets.length + " times: " + imageGets);
   if (errors.length) problems.push("console errors: " + errors.join(" | "));

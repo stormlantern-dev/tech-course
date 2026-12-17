@@ -1,9 +1,9 @@
 # Inputs of the course images (one per track, tracks/<id>/track.nuon).
 # Change a pin, rebuild, and record the new image hash in NOTES.md.
 {
-  # unkernel's stock Alpine image, from the GitHub release that matches the
-  # npm package version (package.json). Size and SHA-256 are those of that
-  # release's distros.json.
+  # unkernel's stock Alpine image (the Go track's base), from the GitHub
+  # release that matches the npm package version (package.json). Size and
+  # SHA-256 are those of that release's distros.json.
   alpine: {
     unkernel_version: "0.3.0-261202-b033dc7"
     file: "alpine.erofs"
@@ -11,9 +11,10 @@
     sha256: "2826402c876e22d1ac0fa07d9324eb66273234aaaf8e81b8b8521db517e3c395"
     image: "alpine-3.24.4-aa1e8647561e5a49"
   }
-  # Nushell's own static aarch64 musl build. Alpine 3.24's community
-  # package is 0.104.1 and links OpenSSL and SQLite; this one has no
-  # dependencies and matches current Nushell.
+  # Nushell's own static aarch64 musl build, for the Go track's image
+  # (the Nushell track runs nu built for wasm32-wali-linux-musl, below).
+  # Alpine 3.24's community package is 0.104.1 and links OpenSSL and
+  # SQLite; this one has no dependencies and matches current Nushell.
   nushell: {
     version: "0.117.0"
     url: "https://github.com/nushell/nushell/releases/download/0.117.0/nu-0.117.0-aarch64-unknown-linux-musl.tar.gz"
@@ -75,5 +76,18 @@
     url: "https://github.com/stormlantern-dev/tech-course/releases/download/wali-inputs-63b53cf7/wali-inputs.tar.gz"
     sha256: "63b53cf75007ac351cbd36fcc808e56f5e55734b76858e8e65d2b35ec485cabc"
     size: 155068319
+  }
+  # The Nushell track's system: the same runtime and kernel as `wali`, an
+  # initramfs with only init (wali-runtime's guest/init.c, branch
+  # guest/nushell-track at bd65146), and disk/: nu 0.117.0 for wasm32-wali-linux-musl
+  # (the very file on `wali`'s toolchain disk) and its licence, as a
+  # read-only ext4 in chunks (guest/mk-disk.sh). Packed from
+  # build/wali-nushell/ by `scripts/wali-inputs.nu pack --inputs
+  # wali_nushell`. url is null until the archive is published as a release
+  # asset; CI then skips the Nushell site.
+  wali_nushell: {
+    url: null
+    sha256: "348816070d8e41daf4cba3385eacae3173241dcc45e9180a83e55cedf3c60c24"
+    size: 13369578
   }
 }

@@ -7,12 +7,12 @@
 //            `go run .`, a passing `check`, then lesson 2 the same way,
 //            with timings.
 //
-//   node tests/guest.mjs [--track nushell|go]
+//   node tests/guest.mjs [--track go]   (unkernel tracks only; Nushell ran on it until v0.4.0)
 import { createKernel, MemoryFs } from "unkernel";
 import { readFileSync } from "node:fs";
 
 const argv = process.argv.slice(2);
-const TRACK = argv.includes("--track") ? argv[argv.indexOf("--track") + 1] : "nushell";
+const TRACK = argv.includes("--track") ? argv[argv.indexOf("--track") + 1] : "go";
 const image = new URL(`../build/${TRACK}.erofs`, import.meta.url).pathname;
 const t0 = performance.now();
 const vm = await createKernel({ distro: image, memoryMiB: TRACK === "go" ? 768 : 256 });

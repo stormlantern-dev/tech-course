@@ -11,7 +11,7 @@ own license. Distributing the site distributes these binaries too.
 
 | Component | Version | License | Source |
 | --- | --- | --- | --- |
-| unkernel JavaScript SDK (`vendor/unkernel/*.mjs`) | 0.3.0-261202-b033dc7 | MIT | https://github.com/pithings/unkernel/tree/v0.3.0-261202-b033dc7 |
+| unkernel JavaScript SDK (`vendor/unkernel/*.mjs`, Go track) | 0.3.0-261202-b033dc7 | MIT | https://github.com/pithings/unkernel/tree/v0.3.0-261202-b033dc7 |
 | unkernel kernel bundle (`vendor/unkernel/unkernel.wasm`): Linux 7.3.4 with unkernel's `arch/wasm` patches, the kwemu aarch64 emulator, and a small base system (Alpine's static busybox, unkernel's tools) | 0.3.0-261202-b033dc7 | GPL-2.0-only (Linux, busybox); GPL-2.0-or-later (unkernel's own code) | same tag; kernel patches in `kernel/patches/linux`, build with `./setup.sh` |
 | ghostty-web (`vendor/ghostty-web/`), including Ghostty's VT parser compiled to wasm | 0.4.0 | MIT | https://github.com/coder/ghostty-web, https://github.com/ghostty-org/ghostty |
 | Monaco Editor (`vendor/monaco/`, Go track only; its AMD build without the TypeScript, CSS, HTML and JSON language services) | 0.58.0 | MIT (`vendor/monaco/LICENSE`); bundled third-party code in `vendor/monaco/ThirdPartyNotices.txt` | https://github.com/microsoft/monaco-editor |
@@ -21,12 +21,13 @@ unkernel's own notices for third-party code are in
 `vendor/unkernel/THIRD-PARTY.md`, and its licenses in
 `vendor/unkernel/LICENSE` (GPL-2.0) and `vendor/unkernel/LICENSE-MIT`.
 
-## In the course images (`distros/course-<h>.erofs`)
+## In the Go course image (`distros/course-<h>.erofs`)
 
-Each track's image is unkernel's Alpine Linux 3.24.4 image
-(`alpine-3.24.4-aa1e8647561e5a49`) with Nushell and the course files
-added; the Go track's also has the Go toolchain and a Go build cache made
-from it (compiled standard library packages, Go's own code). No Alpine
+The Go track's image is unkernel's Alpine Linux 3.24.4 image
+(`alpine-3.24.4-aa1e8647561e5a49`) with Nushell, the course files, the Go
+toolchain and a Go build cache made from it (compiled standard library
+packages, Go's own code). Until v0.4.0 the Nushell track had such an image
+too (without Go); since v0.5.0 it runs on the Rust track's system, below. No Alpine
 packages are added or removed.
 
 | Component | Version | License |
@@ -63,11 +64,21 @@ distributed in binary form. Their complete corresponding source is
 available from the upstream locations listed above (unkernel at tag
 `v0.3.0-261202-b033dc7`, Alpine aports `3.24-stable`).
 
-## The Rust track (`dist/rust/`)
+## The Rust and Nushell tracks (`dist/rust/`, `dist/nushell/`)
 
-The Rust track runs on another system than the other two: Linux compiled to
+These tracks run on another system than the Go track: Linux compiled to
 WebAssembly, where every guest program is a wasm32 module. Nothing of
-unkernel or Alpine is in it.
+unkernel or Alpine is in them. The table is the Rust track's; the Nushell
+track ships the same runtime and kernel, and instead of the initramfs and
+toolchain below:
+
+| Component | Version | License | Source |
+| --- | --- | --- | --- |
+| The guest's root (`distros/initramfs-<h>.cpio.gz`): only our init (PID 1) | | MIT | wali-runtime (`guest/init.c`, `guest/pack-initramfs.py`) |
+| The Nushell disk (`disk/`, mounted at `/opt/wali/nu`): Nushell for `wasm32-wali-linux-musl` (the same file as on the Rust toolchain disk) and its licence (`share/licenses/nushell/LICENSE`) | 0.117.0 | MIT; its crates keep their own licences (a few MPL-2.0: colored, cssparser, cssparser-macros, dtoa-short, nucleo-matcher, option-ext, selectors) | https://github.com/nushell/nushell/tree/0.117.0, built with the toolchain recipe (stormlantern-dev/wali-toolchain); disk made by wali-runtime's `guest/mk-disk.sh` |
+| The course archive (`distros/course-<h>.cpio`): the trainer, the lessons, the shell configuration and the data files | | MIT | this repository (`tracks/nushell/`, `tracks/common/`) |
+
+The Rust track:
 
 | Component | Version | License | Source |
 | --- | --- | --- | --- |
