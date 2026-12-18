@@ -3,6 +3,11 @@
 //
 //   Monaco ── JSON-RPC (LSP) over pipes ──▶ gopls serve (in the guest)
 //
+// On wali (the Go track since it left unkernel) `vm.spawn` is main.js's:
+// the guest's init started gopls at boot on a second console, /dev/hvc1,
+// and these are that console's streams (wali.js); the path, cwd and env
+// below are unkernel's, and init sets its own (~/course, HOME=/root).
+//
 // gopls runs as the course user with ~/course as its workspace; every
 // lesson directory is a module of its own, and gopls makes a view per
 // go.mod of the files that are open. The editor's text goes to gopls with

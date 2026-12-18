@@ -33,7 +33,7 @@ Run the program with the **Run** button, or type it in the terminal:
 go run .
 ```
 
-`go run` compiles the program to a temporary binary and runs it. The first build of a lesson takes a few seconds: the compiler itself runs inside the emulated Linux.
+`go run` compiles the program to a temporary binary and runs it. The first build of a lesson takes a few seconds: the compiler itself runs in your browser tab, compiled to WebAssembly.
 
 ## Assignment
 

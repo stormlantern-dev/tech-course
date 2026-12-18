@@ -77,8 +77,9 @@ people. 200–600 words before the assignment.
   `Func(args) = got, want want` — the learner sees exactly these lines.
   Table-driven. Cover edge cases the assignment mentions, nothing it does
   not.
-- The guest is slow (an emulated CPU, about 50x slower than native) and
-  has one CPU: tests must not depend on wall-clock timing beyond generous
+- The guest is slower than native (the toolchain and the tests run as
+  WebAssembly; until v0.5.0 under an emulator, about 50x slower), a Go
+  program in it has one thread (`GOOS=wasip1`), and the kernel one CPU: tests must not depend on wall-clock timing beyond generous
   bounds (use channels to synchronise; timeouts of at least 2 s where a
   test must wait), and a right solution's tests must finish in well under
   a second natively. A wrong one that would hang must fail within about

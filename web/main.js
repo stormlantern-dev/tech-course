@@ -734,6 +734,14 @@ async function mainWali(term, fit, keys) {
   const restore = saved && (saved.passed.length || saved.current);
   if (restore) metrics.progressRestored = saved;
   let courseFs = null, ide = null, files = null;
+  // gopls (the Go course): on a second console of the machine, started by
+  // init (wali.js). The editor asks for it once nu runs (ide.js, lsp.js);
+  // the same conditions as there decide whether the guest starts it.
+  const lspParam = params.get("lsp");
+  const lspPath = TRACK.editor?.lsp === "gopls" && lspParam !== "0" && (lspParam === "1" || !matchMedia("(pointer: coarse)").matches) ? TRACK.editor.lsp_path : null;
+  let lspReady;
+  const lspPort = new Promise((resolve) => { lspReady = resolve; });
+  const vm = { spawn: async () => { const p = await lspPort; if (!p) throw new Error("no language server"); return { stdin: p.stdin, stdout: p.stdout, kill() {} }; } };
   if (TRACK.layout === "ide") {
     const { CourseFS } = await import("./course-fs.js");
     const filesKey = `${TRACK.progress_key.replace(/\/progress$/, "")}/files`;
@@ -745,6 +753,7 @@ async function mainWali(term, fit, keys) {
     status("loading the editor…");
     const { setupIde } = await import("./ide.js");
     ide = await setupIde({
+      vm,
       courseFs,
       track: TRACK,
       monacoBase: new URL(meta("course-monaco") ?? "./vendor/monaco/", location.href),
@@ -761,7 +770,8 @@ async function mainWali(term, fit, keys) {
     // kernel unpacks before nu starts: the banner and prompt show it at once.
     files = { [`root/${TRACK.state_dir}/progress.json`]: JSON.stringify(saved) };
   }
-  const pty = await bootWali({ assets, courseFs, files, host: TRACK.id, cols: term.cols, rows: term.rows, memoryMiB: MEM, status, mark });
+  const pty = await bootWali({ assets, courseFs, files, host: TRACK.id, cols: term.cols, rows: term.rows, memoryMiB: MEM, lsp: lspPath, status, mark });
+  lspReady(pty.lsp);
   window.__machine = pty.machine;
   if (pty.disk) metrics.disk = pty.disk.stats;
   connect(term, fit, keys, pty, ide, saved);

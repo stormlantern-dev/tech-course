@@ -2488,3 +2488,204 @@ asks for, and 128 caps what a runaway `save` can make the tab hold.
 - Not tested: Safari (desktop and iOS), phones, Ctrl-Z.
 - The blog pins the course at v0.2.3, which predates `... | check n`
   (commit 28078c8, v0.3.1); the blog needs the new release pinned.
+
+## Go on wali (2026-12-18, built and tested)
+
+The Go track left unkernel (Linux in wasm running aarch64 programs in an
+emulator) for the machine of the Rust and Nushell tracks: our Linux for
+wasm and wali-runtime. No emulator: the go command, the compiler, the
+linker, vet, gofmt, gopls and the learner's programs are wasm modules,
+run by the browser's own engine. The lessons, `check`, the editor with
+gopls, the progress and the files in localStorage are the same as before.
+
+### Which route (Phase 1)
+
+Four ways to run Go there were weighed. What a learner needs: `go run`,
+`go build`, `go test` and `go vet` with Go's real semantics, gopls in the
+editor, goroutines; no network (the lessons need none: `net/http` is
+tested with `httptest`).
+
+**(a) A new port, `GOOS=linux GOARCH=wasm`.** gc's wasm backend with
+Linux's system calls (WALI) instead of WASI. The cleanest result (real
+`syscall`, `os/exec` with fork-free spawn, signals), but a new GOOS/GOARCH
+pair touches the runtime (`os_linux` assumes threads, futexes, signals
+on an MMU machine), `syscall`'s generated tables and the build tags of
+much of the standard library. Weeks, and a port to carry on every Go
+release. Not needed for the course.
+
+**(b) `GOOS=wasip1` with WASI on the kernel (chosen).** Go already
+targets WASI preview 1, and gc's wasm backend already solves what is
+hard about Go on wasm: goroutines (it switches stacks itself, the code is
+compiled for it, no asyncify) and the garbage collector (it scans its own
+stacks precisely; nothing on the wasm stack holds pointers). Stock Go
+1.27.4 builds the whole toolchain and gopls for wasip1 unchanged
+(stripped: compile 52.6 MB, go 31.2 MB, link 12.3 MB, vet 15.0 MB, gopls
+58.7 MB). What wasip1 lacks is a process model: no spawn, wait, pipes,
+chmod, umask or flock, so the go command cannot run the compiler. So:
+
+- The runtime (wali-runtime, `src/wali/wasi.ts`) implements WASI on the
+  kernel's system calls: a wasip1 module that imports a shared memory is
+  a process like a WALI one (its own worker, execve, signals by the
+  kernel), and its descriptors are the kernel's.
+- A patch to Go's release (`image/go-wali.patch`, ~500 lines, Go reports
+  `go1.27.4-wali1`): the linker imports the memory (shared, so the
+  kernel's bridge can read and write it from its worker) and puts data
+  above 1 MiB (the runtime's scratch space below it); `syscall` gets
+  `gowali` imports for spawn (a vfork-style clone whose child, a JS
+  closure in the runtime, sets up descriptors, session, directory and
+  runs execve), wait4, kill, pipe, dup, chmod, umask, access, flock and
+  open with a mode; `os/exec`, `os.Pipe`, `os.Executable`, process wait
+  and the go command's file locks use them as on Unix; stat reports real
+  permission bits.
+- Two runtime fixes the port showed: a wasip1 program waits for a child
+  by polling `wait4(WNOHANG|WNOWAIT)` with a backoff (a blocking wait
+  would stop every goroutine: one thread), and `notetsleepg` parks the
+  goroutine instead of spinning with `Gosched` (with `signal.Notify`, as
+  in the go command, the spin kept the run queue from ever emptying, so
+  the scheduler never polled for I/O, and `go test` waited a minute for
+  its test binary's output).
+
+**(c) LLVM: TinyGo, or gollvm.** For Rust, LLVM was the way: rustc *is*
+LLVM, and we run it in the guest. For Go it is not, for reasons measured
+here, not assumed:
+
+- *TinyGo 0.45.0* (LLVM 22.1.4, Go 1.27.4's standard library) compiled
+  the test binary of every lesson with tests for `-target=wasip1` on the
+  host (2.9 MB each; 5.1 MB for encoding/json, 8.5 MB for lesson 27), and
+  under Node's WASI all passed except lesson 27: every `net/http` test
+  failed with 404 and `text/plain`, because TinyGo's `ServeMux` does not
+  do Go 1.22's method and wildcard patterns. A learner would see Go
+  behave differently from the Go they read about.
+- *Running TinyGo in the guest* does not follow from having LLVM there.
+  Our in-guest LLVM is the one linked into rustc (and lld); there is no
+  standalone clang or llc, and TinyGo is a Go program that links LLVM's
+  C++ libraries through cgo. Building it for the guest needs a Go
+  compiler for the guest with cgo, which is route (a) plus a C++ cross
+  build: the circle closes on gc anyway. TinyGo also runs `go list`
+  (the gc go command) for packages, and has no `go vet`; gopls needs the
+  gc go command too (`go/packages`).
+- *Goroutines and GC in TinyGo on wasm*: goroutines by asyncify (every
+  function that can block is rewritten to unwind and rewind its stack:
+  bigger and slower code), and a conservative GC that finds stack roots
+  through a shadow stack kept by that same rewrite. gc's wasm backend
+  needs neither.
+- *gollvm / gofrontend + libgo*: gollvm is LLVM's Go frontend
+  (gofrontend, shared with gccgo) with libgo as its runtime. As far as we
+  know it targets Linux on amd64 and arm64 only, lags gc's Go version,
+  and libgo's goroutines rest on `makecontext`/`swapcontext` and
+  pthreads, which wasm does not have; gccgo has no wasm target (GCC has
+  no wasm backend). A wasm port of libgo is a project of its own, and
+  gopls and `go vet` would still need the gc go command.
+
+**(d) Anything better?** Emulating is what we left. Precompiling the
+learner's code elsewhere needs a server. Yaegi-style interpreters are not
+Go's semantics and have no `go test`. So (b): the least code (one patch
+to Go, one file in the runtime), Go's own compiler and semantics, and
+gopls, vet and `go test -json` exactly as on a laptop.
+
+### What changed
+
+- **The system** (pinned as `wali_go` in `image/pins.nuon`, made by
+  `scripts/build-wali-go.sh` into `build/wali-go/`, packed by
+  `scripts/wali-inputs.nu pack --inputs wali_go`): the Nushell track's
+  runtime and kernel with wali-runtime's branch `go/wasip1` (2bab289) as
+  the runtime, an initramfs with only init, and a disk of 473 MiB (406
+  chunks, 88.7 MB gzipped) mounted at `/usr/local/go`: Go's root
+  (`bin/go`, `gofmt`, the tools in `pkg/tool/wasip1_wasm`, `src` without
+  `cmd` and tests), `bin/gopls`, `bin/nu` (the Nushell track's very file)
+  and the caches.
+- **The caches** are filled on the host by `scripts/warm-go-cache.sh`, as
+  for the arm64 image, but with the patched host toolchain and
+  `GOOS=wasip1`: the same compiler version (`go1.27.4-wali1`), so the
+  same cache keys, at the guest's paths (bwrap puts Go at
+  `/usr/local/go`, HOME at `/root`). 99 MB of build cache, 11 MB of gopls
+  cache, dated in the future so a read never touches them. init lays a
+  writable overlay over each (`wali_overlay=`, its changes in memory).
+- **init** (`wali_overlay=`, `wali_env=`, `wali_lsp=`): gopls runs on a
+  second console, `/dev/hvc1`, raw and non-blocking (a Go program that
+  blocks in a read stops all its goroutines). `web/wali.js` adds that
+  console when the editor wants gopls and hands its streams to
+  `web/lsp.js` (`vm.spawn` in `web/main.js`); the runtime's console takes
+  `{ outputFirst: false }`, as gopls speaks only when spoken to.
+- **The trainer**: no coreutils in the guest, so no `timeout(1)` and no
+  `chmod`; `go test` gets `-timeout` instead (COURSE_TIMEOUT, 180 s). The
+  shell setup moved from `~/.config/nushell/config.nu` to
+  `/opt/wali/setup.nu`, as the Rust track's.
+- `tracks/go/track.nuon`: `runtime: "wali"`, `wali_inputs`,
+  `wali_mount`, `wali_args` (new: kernel arguments for init),
+  `memory_mib: 1024`, and the editor's `lsp_path`. No arm64 image is
+  built for Go any more.
+- `tests/go.mjs`: every lesson in the browser, like `tests/rust.mjs`.
+
+### Measured
+
+Same machine, headless, localhost, 2026-12-18. "unkernel" is the Go track
+as on main (the 2026-12-15 build of `dist/go`, driven by `tests/ide.mjs`
+of main); "wali" is this branch.
+
+| | unkernel Chromium | wali Chromium | unkernel Firefox | wali Firefox |
+| --- | --- | --- | --- | --- |
+| welcome text after navigation | 2.0 s | 1.9 s | 2.6 s | 2.7 s |
+| failing Check, lesson 1 | 4.9 s | 3.7 s | 6.3 s | 2.5 s |
+| Run (`go run .`) | 3.3 s | 2.3 s | 3.9 s | 1.7 s |
+| passing Check | 6.3 s | 2.1 s | 7.9 s | 3.1 s |
+| gopls: first completion | 2.5 s | 3.8 s | 3.3 s | 4.0 s |
+| gopls: a diagnostic after typing | 0.8 s | 1.0 s | 0.8 s | 1.0 s |
+
+`tests/go.mjs`, all 28 lessons (every starter fails its check, every
+solution passes; no console errors): Chromium median 4.0 s per check
+(starter) and 4.0 s (solution), Firefox 3.1 s and 3.3 s; the slowest is
+lesson 17 (four mutants, five `go test` runs: 14.5 s and 9.0 s).
+
+**First visit.** wali: the server sent 40.4 MB until the welcome text
+(the disk's first 112 chunks, 27.4 MB, are most of it: nu and what the
+setup reads) and 106.4 MB until lesson 1 had passed, by then including
+the whole disk (88.7 MB gzipped), which the page fetches in the
+background once the shell runs (`web/wali.js`, prefetch), so a later
+visit or going offline needs nothing. unkernel: the 80.6 MB image is
+read whole before the prompt (its distro header makes the whole image the
+prefetch), plus the 12.8 MB kernel.
+
+**In the guest** (Node, `wali-runtime` directly, 2026-12-18): with the
+warm cache `go build` of hello world 1.6 s, `go run .` 1.3 s, `go test`
+2.2 s, `go vet` 0.9 s, `gofmt -l` 0.1 s. Without any cache (the whole
+standard library under `fmt` compiled in the guest) `go build` took
+50.7 s; on unkernel that was 215.7 s.
+
+**Sizes.** The disk: 473 MiB as ext4, 88.7 MB gzipped in 406 chunks
+(compile 52.6 MB, gopls 57 MB, go 30 MB, nu 39 MB, vet, link and asm, the
+standard library's sources 58 MB, build cache 99 MB, gopls cache 11 MB).
+A hello world built in the guest is a 3.1 MB wasm module.
+
+### Verified (2026-12-18, this branch, headless Chromium and Firefox)
+
+- `tests/go.mjs`: all 28 lessons, both browsers (above).
+- `tests/ide.mjs`: Run, Check, gopls completion and diagnostics, a
+  reload, Start over, the narrow layout; both browsers, no console errors.
+- `tests/sw.mjs --track go` (both browsers) and `--track nushell`.
+- `tests/rust.mjs` and `tests/nushell.mjs`, both browsers, with the
+  changed `web/wali.js` and `web/main.js`.
+- `nu tracks/go/test-lessons.nu` on the host with the changed trainer.
+
+### Open
+
+- The archive `wali_go` (made by `scripts/wali-inputs.nu pack --inputs
+  wali_go` from `build/wali-go/`, 94 MB) is published as the pre-release
+  wali-go-inputs-1 and pinned in `image/pins.nuon`.
+- The patched Go lives as `image/go-wali.patch` here; the runtime side on
+  wali-runtime's branch `go/wasip1` (2bab289), not merged. The Rust and
+  Nushell tracks still use the pinned runtime from before it.
+- gopls's first completion is about 1 s slower than on unkernel. gopls
+  hashes its own 57 MB executable at start (its cache directory is named
+  by that hash; `scripts/build-wali-go.sh` renames the host-filled cache
+  for the guest's gopls) and type-checks under the wasm engine.
+- A Go program that reads a blocking descriptor (stdin from a terminal
+  or a pipe nu made) blocks all its goroutines until data comes: wasip1
+  Go has one thread. Programs in the lessons read stdin only to the end.
+- No `timeout(1)` in the guest: a learner's program that never ends in
+  an output check stops with ctrl-c (go test has its own -timeout).
+- `scripts/build-image.nu`, `scripts/image-key.nu`,
+  `scripts/compare-images.nu`, `tests/guest.mjs` and the `unkernel`
+  dependency are unused now that no track runs on unkernel; not removed
+  in this change.
+- Not tested: Safari, phones, memory use of the tab with gopls running.

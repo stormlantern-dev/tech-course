@@ -371,7 +371,7 @@ def build-wali-track [root: path, track: record, out: path, wali: path, url: str
     if $track.site.og_image != null { cp $"tracks/($track.id)/($track.site.og_image)" $"($out)/og-image.jpg" }
     let html = $"($out)/index.html"
     let page = ($track | select --optional id layout runtime memory_mib progress_key osc_app state_dir editor | insert progress_version ($track.progress_version? | default 1) | to json --raw | esc-html)
-    let assets = ({ initramfs: $"./($initramfs)", course: $"./($course)" } | merge (if $disk_dir == "rustdisk" { { rustdisk: $"./($manifest)" } } else if $disk_dir == "disk" { { disk: $"./($manifest)", mount: "/opt/wali/nu" } } else { {} }) | to json --raw | esc-html)
+    let assets = ({ initramfs: $"./($initramfs)", course: $"./($course)" } | merge (if $disk_dir == "rustdisk" { { rustdisk: $"./($manifest)" } } else if $disk_dir == "disk" { { disk: $"./($manifest)", mount: ($track.wali_mount? | default "/opt/wali/nu") } } else { {} }) | merge (if ($track.wali_args? | is-not-empty) { { args: $track.wali_args } } else { {} }) | to json --raw | esc-html)
     replace-in $html '<meta name="course-track" content="{}">' ([
         $'<meta name="course-track" content="($page)">'
         $'  <meta name="course-wali" content="($assets)">'
