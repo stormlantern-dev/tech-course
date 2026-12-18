@@ -4,6 +4,13 @@
 //
 //   node tests/browser.mjs [--browser chromium|firefox] [--exe PATH]
 //                          [--isolate] [--runs 3] [--query 'worker=0']
+//                          [--dir dist/nushell]
+//
+// Works for both runtimes the Nushell track has had: unkernel (up to
+// v0.4.0) and wali. --dir points at another build, e.g. an unkernel one
+// kept for comparison. A wali build reloads once on a first visit (the
+// Service Worker makes the page cross-origin isolated); that reload is
+// part of the measured time and bytes.
 //
 // Defaults: the system Chromium (/usr/bin/chromium) or Firefox
 // (/usr/bin/firefox, driven over WebDriver BiDi). Each run uses a fresh
@@ -25,9 +32,10 @@ const query = opt("--query", "");
 // (with or without the trailing slash), as the blog will host it.
 const base = opt("--base", "/");
 const prefix = base.replace(/\/+$/, "");
+const dir = opt("--dir", "dist/nushell");
 const port = 18000 + Math.floor(Math.random() * 1000);
 
-const server = spawn(process.execPath, ["scripts/serve.mjs", "dist/nushell", "--port", String(port), "--log", ...(prefix ? ["--prefix", prefix] : []), ...(isolate ? ["--isolate"] : [])], {
+const server = spawn(process.execPath, ["scripts/serve.mjs", dir, "--port", String(port), "--log", ...(prefix ? ["--prefix", prefix] : []), ...(isolate ? ["--isolate"] : [])], {
   stdio: ["ignore", "pipe", "inherit"],
 });
 // The first line says the server is up; then one JSON line per response.
@@ -227,7 +235,16 @@ try {
       return { cols: t.cols, checked, blankLastColumn: bad };
     });
     if (narrow.checked === 0 || narrow.blankLastColumn.length) throw new Error(`narrow viewport: last column not drawn: ${JSON.stringify(narrow)}`);
-    const guestSize = (await page.evaluate(() => window.__vm.exec("stty", ["-F", "/dev/pts/0", "size"]))).stdout.trim();
+    let guestSize;
+    if (await page.evaluate(() => !!window.__vm)) {
+      guestSize = (await page.evaluate(() => window.__vm.exec("stty", ["-F", "/dev/pts/0", "size"]))).stdout.trim();
+    } else {
+      // wali: no stty in the guest; nu reports its terminal's size.
+      await page.keyboard.type('print $"SIZE:((term size).rows) ((term size).columns):"\n');
+      await waitForText(page, "SIZE:" + "");
+      await page.waitForFunction((fn) => /SIZE:\d+ \d+:/.test(new Function(`return (${fn})()`)()), screenText.toString(), { timeout: 10000, polling: 50 });
+      guestSize = /SIZE:(\d+ \d+):/.exec(await page.evaluate(screenText))[1];
+    }
     if (guestSize !== `${(await page.evaluate(() => window.__term.rows))} ${narrow.cols}`) throw new Error(`guest pty size ${guestSize} does not match the terminal`);
 
     const info = await page.evaluate(() => {

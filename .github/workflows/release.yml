@@ -1,6 +1,6 @@
-# On a pushed tag v*: for every track (tracks/<track>/), build the course
-# image and the static site, test the lessons, and attach the site to the
-# GitHub release of that tag as
+# On a pushed tag v*: for every track (tracks/<track>/), build the static
+# site (Go: and its course image), test the lessons, and attach the site to
+# the GitHub release of that tag as
 #   <track>-course-site.tar.gz          dist/<track>/'s contents at the archive root
 #   <track>-course-site.tar.gz.sha256   its SHA-256
 # The blog's deploy downloads a pinned release asset and unpacks it at
@@ -8,8 +8,9 @@
 name: release
 
 #
-# It also runs on pushes to main that change the image's inputs: it then
-# builds and tests the image, and saves it to the cache. A run can only
+# It also runs on pushes to main that change the image's or a track's
+# inputs: it then builds and tests the Go image and saves it to the cache,
+# and tests the Nushell track (host and browser). A run can only
 # restore caches saved on its own ref or on the default branch, so a cache
 # saved by a tag's run would be invisible to the next tag; saved on main,
 # every later tag finds it.
@@ -19,9 +20,11 @@ on:
     branches: [main]
     paths:
       - "image/**"
-      - "tracks/*/rootfs/**"
-      - "tracks/*/lessons/**"
-      - "tracks/*/track.nuon"
+      - "tracks/**"
+      - "web/**"
+      - "scripts/build-site.nu"
+      - "scripts/wali-inputs.nu"
+      - "tests/nushell.mjs"
       - "scripts/build-image.nu"
       - "scripts/warm-go-cache.sh"
       - "scripts/image-key.nu"
@@ -36,10 +39,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - track: nushell
-            runner: ubuntu-24.04
-            nu_arch: x86_64
-            nu_sha256: "2b808786d44af41170a29f8b9a15b5113bb6ea5dda9221098eca932f8a149924"
+          # The Nushell track runs on the wali runtime since v0.5.0: the
+          # wali-site job below.
           # The Go image's caches are filled by building every lesson with
           # the image's own linux/arm64 toolchain in an arm64 container
           # (NOTES.md, "Go in the guest"): native on GitHub's arm64 runner.
@@ -144,19 +145,32 @@ jobs:
           fi
           gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber
 
-  # The Rust track: no image build here. Its system (runtime, kernel,
-  # initramfs, toolchain disk) comes from the toolchain build as one
-  # archive pinned in image/pins.nuon (wali); scripts/wali-inputs.nu
-  # fetches and checks it. Until that archive is published (wali.url is
-  # null), this job only says so.
-  rust-site:
-    if: startsWith(github.ref, 'refs/tags/v')
+  # The Rust and Nushell tracks (runtime wali): no image build here. Their
+  # systems (runtime, kernel, initramfs, the disk with nu, for Rust the whole
+  # toolchain) come from the toolchain build as archives pinned in
+  # image/pins.nuon (wali, wali_nushell); scripts/wali-inputs.nu fetches and
+  # checks them. Until an archive is published (url null), its track's job
+  # only runs the host tests and says so. The Rust site is built on tags
+  # only (a 155 MB archive); the Nushell site (13 MB) also on main, so its
+  # browser test runs there too.
+  wali-site:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - track: rust
+            inputs: wali
+            browser_test: tests/rust.mjs
+          - track: nushell
+            inputs: wali_nushell
+            browser_test: tests/nushell.mjs
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
       NU_VERSION: "0.117.0"
       NU_ARCH: x86_64
       NU_SHA256: "2b808786d44af41170a29f8b9a15b5113bb6ea5dda9221098eca932f8a149924"
+      ON_TAG: ${{ startsWith(github.ref, 'refs/tags/v') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -173,19 +187,22 @@ jobs:
           tar -xzf nu.tar.gz -C "$HOME/.local/bin" --strip-components=1 "nu-${NU_VERSION}-${NU_ARCH}-unknown-linux-musl/nu"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      # The runner's stable Rust (with rustfmt and clippy) is enough here:
-      # every solution passes, every starter builds and fails.
+      # Rust: the runner's stable Rust (with rustfmt and clippy) is enough:
+      # every solution passes, every starter builds and fails. Nushell: the
+      # trainer on the host's nu, the same version as the guest's.
       - name: Lesson tests on the host
-        run: nu tracks/rust/test-lessons.nu
+        run: nu tracks/${{ matrix.track }}/test-lessons.nu
 
       - name: Are the system inputs published?
         id: pin
         run: |
-          if [ "$(nu -c 'open image/pins.nuon | get wali.url | is-empty')" = "true" ]; then
-            echo "::notice::image/pins.nuon has no wali.url yet: the Rust track is not built"
+          if [ "$(nu -c 'open image/pins.nuon | get ${{ matrix.inputs }}.url | is-empty')" = "true" ]; then
+            echo "::notice::image/pins.nuon has no ${{ matrix.inputs }}.url yet: the ${{ matrix.track }} site is not built"
             echo "ready=false" >> "$GITHUB_OUTPUT"
-          else
+          elif [ "$ON_TAG" = "true" ] || [ "${{ matrix.track }}" = "nushell" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ready=false" >> "$GITHUB_OUTPUT"
           fi
 
       - run: npm ci
@@ -193,31 +210,31 @@ jobs:
 
       - name: Fetch the system inputs (pinned)
         if: steps.pin.outputs.ready == 'true'
-        run: nu scripts/wali-inputs.nu fetch
+        run: nu scripts/wali-inputs.nu fetch --inputs ${{ matrix.inputs }}
 
       - name: Build the site (link preview tags for where the blog serves it)
         if: steps.pin.outputs.ready == 'true'
-        run: nu scripts/build-site.nu --track rust --site-url-from-track
+        run: nu scripts/build-site.nu --track ${{ matrix.track }} --site-url-from-track
 
       - name: Drive every lesson in a browser
         if: steps.pin.outputs.ready == 'true'
-        run: node tests/rust.mjs --exe "$(command -v google-chrome || command -v chromium)"
+        run: node ${{ matrix.browser_test }} --exe "$(command -v google-chrome || command -v chromium)"
 
-      - name: Pack dist/rust/ (reproducible archive)
-        if: steps.pin.outputs.ready == 'true'
+      - name: Pack dist/<track>/ (reproducible archive)
+        if: steps.pin.outputs.ready == 'true' && env.ON_TAG == 'true'
         env:
-          ASSET: rust-course-site.tar.gz
+          ASSET: ${{ matrix.track }}-course-site.tar.gz
         run: |
           tar --sort=name --mtime='@1796342400' --owner=0 --group=0 --numeric-owner \
-            -C dist/rust -cf - . | gzip -n -9 > "$ASSET"
+            -C "dist/${{ matrix.track }}" -cf - . | gzip -n -9 > "$ASSET"
           sha256sum "$ASSET" > "$ASSET.sha256"
           cat "$ASSET.sha256"
 
       - name: Attach to the release
-        if: steps.pin.outputs.ready == 'true'
+        if: steps.pin.outputs.ready == 'true' && env.ON_TAG == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          ASSET: rust-course-site.tar.gz
+          ASSET: ${{ matrix.track }}-course-site.tar.gz
         run: |
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \

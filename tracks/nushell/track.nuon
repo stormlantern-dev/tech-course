@@ -1,24 +1,46 @@
 # The Nushell track: a terminal with Nushell, lessons shown in the
-# terminal by the trainer (rootfs/opt/training/).
+# terminal by the trainer (rootfs/opt/training/). It runs on the same
+# machine as the Rust track (runtime "wali", web/wali.js): Linux compiled
+# to wasm, with Nushell itself built for wasm32-wali-linux-musl. No
+# emulator (until v0.4.0 it ran on unkernel; NOTES.md, "Nushell on wali").
 {
   id: "nushell"
   title: "Nushell course"
   # Page layout: "terminal" (the terminal fills the page) or "ide"
   # (lesson pane, editor and terminal).
   layout: "terminal"
-  # Guest memory in MiB.
-  memory_mib: 256
-  # The image's identity (scripts/build-image.nu): the distro name keeps a
-  # data disk apart from other images, the UUID is the erofs volume's.
-  distro: "nucourse"
-  uuid: "6e75636f-7572-7365-0000-000000000001"
+  runtime: "wali"
+  # The system: runtime, kernel, an initramfs with only init, and a disk
+  # with nu on it that the page loads in chunks as the guest reads it,
+  # pinned as wali_nushell in image/pins.nuon (build/wali-nushell/;
+  # scripts/wali-inputs.nu).
+  wali_inputs: "wali_nushell"
+  # Guest memory in MiB: the kernel's RAM (web/wali.js gives it to the
+  # kernel in the devicetree). It is not nu's memory: every program's heap
+  # is its own wasm memory, outside this. Measured in Chromium and Firefox
+  # (tests/nushell-memory.mjs; NOTES.md, "Nushell on wali"):
+  # - Not counted: tables and values in nu. A 1M-row table built and
+  #   sorted, or par-each over 1M numbers, left the kernel's free memory
+  #   unchanged at 128 and at 256 (the tab grew by about 250 MB instead).
+  # - Counted: files the learner saves anywhere (/, /tmp and the home
+  #   directory are all in the root, a ramfs: no MMU, so no tmpfs and no
+  #   size limit), pipes, and nu's file pages from the disk (about 40 MB,
+  #   which can be dropped: the page holds the disk's chunks, and squeezing
+  #   them did not slow `nu` or a check).
+  # - Filling it is fatal: at 128 a file of 88 MiB was fine and one of 96
+  #   MiB made the kernel kill nu and then panic (out of memory, deadlocked);
+  #   at 256 the limit was between 208 and 224 MiB. Reloading the page
+  #   starts a fresh machine (the progress is kept).
+  # 128, not 256: boot, prompt, every lesson and check ran as fast as at
+  # 256; the kernel's memory grows only as it is used, so the cap is the
+  # worst case the tab can reach, and 88 MiB of files is far beyond what
+  # the lessons (whose data files are a few kB) ask for.
+  memory_mib: 128
   # Where the page keeps progress (localStorage, shared with the blog's
   # origin) and how the trainer reports it (OSC 7737 ; <osc_app> ; json).
   progress_key: "lessons/nushell/progress"
   osc_app: "nushell-course"
   state_dir: ".local/share/nushell-course"
-  # Extra parts of the image, besides Alpine, Nushell and rootfs/.
-  go: false
   site: {
     welcome: "Welcome to the Nushell course!"
     description: "An interactive Nushell course that runs a real Linux and Nushell in your browser tab. No install, no server."

@@ -42,7 +42,7 @@ def inputs [root: path, track: string] {
     ]
 }
 
-def main [--track: string = "nushell", --list] {
+def main [--track: string = "go", --list] {
     let root = ($env.FILE_PWD | path dirname)
     let all = (inputs $root $track)
     if $list { return ($all | select path sha256 | update sha256 { str substring 0..11 }) }

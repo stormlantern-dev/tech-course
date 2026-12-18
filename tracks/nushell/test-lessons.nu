@@ -56,26 +56,7 @@ def main [] {
         }
     }
 
-    let negatives = [
-        [name, code, expect];
-        ["wrong value", "7 | check 1", "Not yet"]
-        ["wrong value, closure", "check 1 { 7 }", "Not yet"]
-        ["wrong type", "'8' | check 1", "types differ"]
-        ["nothing piped", "check 1", "Nothing to check"]
-        ["failing pipeline", "open data/nope.csv | check 1", "nope.csv"]
-        ["failing pipeline, closure", "check 1 { open data/nope.csv }", "nope.csv"]
-        ["error labels kept", "def by-language [lang: string] { $in | where lang == $lang | get name }\nopen data/services.csv | by-language Go | check 11", "did you mean 'language'?"]
-        ["error labels kept, closure", "def by-language [lang: string] { $in | where lang == $lang | get name }\ncheck 11 { open data/services.csv | by-language Go }", "did you mean 'language'?"]
-        ["error while streaming", "[1 2] | each {|x| if $x == 2 { error make {msg: 'boom in each'} } else { $x } } | check 1", "boom in each"]
-        ["missing command", "[] | check 10", "Define the command"]
-        ["json not text", "open data/services.csv | into bool healthy | where not healthy | select name owner | check 8", "JSON"]
-        ["csv not text", "open data/requests.json | check 9", "CSV"]
-        ["unordered order-free", "[[owner replicas]; [team-red 6] [team-blue 10] [team-green 4]] | check 6", "Correct"]
-        ["unknown lesson", "lesson 99", "no lesson 99"]
-        ["range is a list", "1..3 | check 3", "Not yet"]
-        ["select for get", "open data/services.csv | sort-by replicas --reverse | first 3 | select name | check 4", "get name"]
-        ["select for get, own command", "def slow-requests [ms: int] { open data/requests.json | where ms > $ms | select path }\nslow-requests 300 | check 10", "get path"]
-    ]
+    let negatives = (open ($root | path join tracks nushell check-cases.nuon))
     for n in $negatives {
         let r = (do $run $n.code)
         let out = $"($r.stdout)($r.stderr)"

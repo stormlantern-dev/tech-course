@@ -2310,3 +2310,181 @@ disk.
 The prototype page (`proto/lot/`, on LinuxOnTab's runtime) is gone from the
 repository now that the Rust track runs on our own runtime; the notes above
 describe it as it was.
+
+## Nushell on wali (2026-12-17, built and tested)
+
+The Nushell track left unkernel (Linux in wasm running aarch64 programs in
+an emulator) for the Rust track's machine: our Linux for wasm, wali-runtime,
+and Nushell compiled for `wasm32-wali-linux-musl`. No emulator. The lessons,
+the trainer, `check` in both forms, the progress in localStorage and the
+link preview are unchanged; only the machine under them is new.
+
+Why: one runtime for the two terminal-and-wasm tracks, a third of the
+download, and a prompt and `check` that are faster (below). The trainer and
+lessons already ran on nu 0.117 on both; the same nu file is on the Rust
+toolchain disk.
+
+### What changed
+
+- **The system** (pinned as `wali_nushell` in `image/pins.nuon`, made by
+  `scripts/wali-inputs.nu pack --inputs wali_nushell`, 13.4 MB): the Rust
+  track's runtime and kernel (`build/wali/runtime`, unchanged), an
+  initramfs with only our init (19 kB gzipped), and a disk with only nu
+  (`bin/nu`, 43 MiB ext4, 41 chunks of 1 MiB, 10.6 MB gzipped; the nu file
+  is the one on the Rust toolchain disk, sha256 b4b21235…). The disk is made
+  by wali-runtime's `guest/mk-disk.sh` (reproducible: same manifest on a
+  rebuild).
+- **init** (wali-runtime, branch `guest/nushell-track`, commit bd65146): mounts `/dev/vda`
+  only when asked: `wali_rustdisk` (the Rust toolchain, as before) or
+  `wali_disk=DIR` (here `/opt/wali/nu`). It runs the initramfs's nu if
+  there is one, else the disk's; `wali_host=NAME` names the host; it sets
+  TERM, COLORTERM and LANG (the kernel passes TERM=linux, so nu drew no
+  colours); no empty `~/course` is left without a share. The Rust
+  course's arguments mean what they did.
+- **web/wali.js** boots either track: `bootWali` takes the disk
+  (`assets.rustdisk` or `assets.disk` with its mount point; each in its own
+  Cache Storage), the course archive, an optional CourseFS, and `files`: a
+  newc archive the page makes (`cpioOf`) and appends to the initramfs. The
+  Nushell track puts its saved progress there, at
+  `~/.local/share/nushell-course/progress.json`, where the trainer reads it.
+  The disk's manifest is now kept in Cache Storage with its chunks: before,
+  every visit fetched it, so neither wali track started offline
+  (`tests/sw.mjs --track nushell` found it).
+- **memory_mib now works.** The runtime's devicetree said 4 GiB of RAM and
+  ignored its `memoryMiB` option; the wasm kernel ignores `mem=`. wali.js
+  now merges `memory { reg = <0 size> }` into the devicetree: MemTotal is
+  128704 kB at 128 (it was 4 GiB whatever the track said). This applies to
+  the Rust track too: its 2048 MiB is now real. Its tests still pass.
+- **scripts/build-site.nu** builds a wali track of either layout:
+  terminal (Nushell: no Monaco, no lessons.json) or IDE (Rust), with a
+  `disk` or a `rustdisk`. The Nushell track's course archive holds the
+  trainer, lessons, the shell configuration and the home directory's files
+  (`data/`, `.config/nushell/`).
+- **Tests.** `tests/nushell.mjs`: every lesson's reference solution in
+  both forms (`... | check n` and `check n { ... }`), every case from
+  `tracks/nushell/check-cases.nuon` (Nushell's own error labels, a stream
+  that fails part way, nothing piped, json and csv modes; the same file the
+  host test `test-lessons.nu` uses), `par-each`, a 100k-row sort and a
+  2000-row table drawn, the progress after a reload; served like Pages under
+  `/lessons/nushell/` with its cache headers. `tests/nushell-memory.mjs`:
+  what memory_mib limits (below). `tests/browser.mjs` takes `--dir`, to
+  measure another build.
+- **CI** (`.github/workflows/release.yml`): Nushell moved from the unkernel
+  `site` job to the wali job with Rust (host tests, fetch the pinned
+  system, build, browser test; attach to the release on tags).
+- `scripts/build-image.nu`, `image-key.nu` and `tests/guest.mjs` are for the
+  Go track only now; Alpine and the aarch64 nu stay for Go.
+
+### Measured
+
+`tests/browser.mjs --runs 3 --base /lessons/nushell/`, Chromium 159 and
+Firefox (playwright's), a fresh context per run (nothing cached; a wali
+build's first visit includes its one reload for isolation). Bytes are as
+served by `serve.mjs`, without compression (the disk chunks and the erofs
+image are compressed already; Pages may gzip the kernels' wasm). The
+unkernel build is origin/main's (`build 741f10de9ee7`, image
+`de08b2c6…`); "nu in initramfs" is the same wali build with nu in a
+38 MiB initramfs instead of on the disk.
+
+| | unkernel (v0.4.x) | wali, nu on the disk | wali, nu in the initramfs |
+| --- | --- | --- | --- |
+| first visit, bytes | 33.4 MB | 19.0 MB | 19.2 MB |
+| biggest parts | image 17.7 MB, kernel 12.8 MB | kernel 6.3 MB, disk 10.6 MB (41 chunks) | initramfs 11.4 MB, kernel 6.3 MB |
+| welcome, Chromium (median of 3) | 1.20 s | 0.94 s | 0.91 s |
+| welcome, Firefox | 1.36 s | 1.06 s | 1.15 s |
+| `check`, Chromium (3 runs) | 181–307 ms | 71–77 ms | 70–74 ms |
+| `check`, Firefox | 239–248 ms | 126–139 ms | 136–152 ms |
+| cross-origin isolated | no (not needed) | yes (Service Worker) | yes |
+
+`tests/nushell.mjs` at 128 MiB: every lesson in both forms, median 102 ms
+(Chromium) and 104 ms (Firefox) per `check`, max 113 and 117; prompt 0.96 s
+and 1.53 s; after a reload (cached) 0.61 s and 0.78 s, "Welcome back: all
+11 lessons done". At 256 MiB: median 103 and 110 ms, prompt 1.44 and 1.73 s,
+reload 0.62 and 1.09 s. Peak guest memory (MemTotal − MemAvailable) over
+the whole test: 38–40 MB at either size, almost all of it nu's file pages
+from the disk. Chromium's `measureUserAgentSpecificMemory`: 196 MB at 128,
+230 MB at 256 (Firefox has no such API).
+
+Nu on the disk instead of in the initramfs: the same download (the whole
+disk is prefetched after the prompt) and the same time to prompt (within
+the noise above). The difference is the guest's RAM: a file in the
+initramfs stays in RAM for good (the root is a ramfs), so nu in it would
+take 38 MiB of 128 that nothing can give back; on the disk, those pages are
+a cache the kernel can drop (not measured for the initramfs variant: this
+follows from its size and the ramfs).
+
+### What memory_mib limits (tests/nushell-memory.mjs)
+
+On wali-runtime every program's heap is its own wasm memory (up to about
+960 MiB a process), outside the kernel's RAM; memory_mib is the kernel's
+RAM. Checked for nu rather than assumed, at 128 and 256, Chromium and
+Firefox:
+
+- **Not counted: nu's values.** A 1M-row table built and sorted
+  (`1..1000000 | each {…} | sort-by s`, 3.0–3.3 s) and `par-each` over 1M
+  numbers (2.5–5.5 s) left MemFree within 300 kB of where it was. The
+  browser's content process (host RSS, sampled every 250 ms) grew by about
+  250 MB instead: that is nu's wasm memory.
+- **Counted: files.** `/`, `/tmp` and the home directory (`/root`, with
+  `data/`) are all the initramfs's root, a ramfs (`/proc/mounts`: `rootfs /
+  rootfs`; the wasm kernel has no MMU, so no shmem, no tmpfs and no size
+  limit). Every MiB saved there took a MiB of MemFree. Also counted: pipes
+  and nu's file pages from the disk (about 40 MB, `Cached`).
+- **Filling it kills the machine.** At 128, saving 88 MiB to `/tmp` or `~`
+  worked and 96 MiB did not: the kernel killed nu ("Out of memory"), init
+  started it again, and the kernel panicked ("System is deadlocked on
+  memory"). At 256 the limit was between 208 and 224 MiB, with the same
+  end. There is no ENOSPC first. Reloading the page boots a fresh machine
+  (0.7–1.1 s) with the progress kept; files saved in the guest are gone,
+  as on every reload.
+- **The disk's page cache.** With 72 MiB (at 128) or 192 MiB (at 256) kept
+  in `/tmp`, MemAvailable was 16–22 MB and about 20 MB of nu's pages had
+  been dropped; starting `nu` again (200–300 ms) and a `check` (102–106 ms)
+  were as fast as before, three times in a row. The chunks come back from
+  the page's memory, not the network.
+- **Host memory.** The kernel's memory grows only as the guest uses it, so
+  at boot the tab is the same at 128 and 256; memory_mib is the most the
+  kernel side can reach. In Firefox each `^nu -c` raised the content
+  process by about 45 MB that did not come back during the test (Chromium:
+  no growth); not looked into.
+
+**128 MiB, not 256.** Boot, prompt, every lesson and check, and the large
+table work ran as fast at 128 as at 256 in both browsers. The only thing 256
+buys is room for files: 88 MiB before the guest dies, against about 210. The
+lessons' data files are a few kB, so 88 MiB is far more than the course
+asks for, and 128 caps what a runaway `save` can make the tab hold.
+
+### Verified
+
+- Chromium and Firefox, served like Pages under `/lessons/nushell/`:
+  `tests/nushell.mjs` passes at 128 (and at 256): all 11 lessons, both
+  forms, 17 trainer cases, `par-each`, tables, reload with progress.
+- `nu tracks/nushell/test-lessons.nu` (host): 11 lessons, 17 cases.
+- Rust (`tests/rust.mjs`, with the new wali.js, the old init): all 24
+  lessons pass in Chromium and Firefox; "Welcome back: all 24 lessons done".
+- Go: `nu tracks/go/test-lessons.nu` (28 lessons), `tests/ide.mjs` and
+  `tests/sw.mjs` pass in Chromium and Firefox (`build/go.erofs` from the
+  main checkout).
+- `tests/sw.mjs --track nushell` (now also for a wali build) passes in
+  Chromium and Firefox: first visit 19.0 MB, second visit only the page,
+  offline it starts, a new build's archive replaces the old one in the
+  cache.
+
+### Open
+
+- The pinned archive `wali_nushell` is published as the pre-release
+  `wali-nushell-inputs-1` (as `wali` was, `wali-inputs-63b53cf7`); the
+  downloaded asset's sha256 matches the pin.
+  `scripts/wali-inputs.nu pack --inputs wali_nushell` makes the same bytes
+  again (checked: same sha256).
+- The init change is on wali-runtime's branch `guest/nushell-track`, not
+  merged. The Rust track's initramfs still has the previous init; the new
+  one boots it the same way (same arguments), not yet tested in the
+  browser.
+- Filling the guest's RAM with files panics the kernel (above). A limit
+  that fails a write instead would need tmpfs, which the no-MMU kernel
+  lacks.
+- The guest's clock is UTC (`date now` shows +00:00).
+- Not tested: Safari (desktop and iOS), phones, Ctrl-Z.
+- The blog pins the course at v0.2.3, which predates `... | check n`
+  (commit 28078c8, v0.3.1); the blog needs the new release pinned.
