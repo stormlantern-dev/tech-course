@@ -2669,10 +2669,9 @@ A hello world built in the guest is a 3.1 MB wasm module.
 
 ### Open
 
-- The archive `wali_go` is not published: `image/pins.nuon` has no URL
-  yet, so CI runs only the host lesson tests for Go (as it did for the
-  Rust track before its archive). `scripts/wali-inputs.nu pack --inputs
-  wali_go` makes it from `build/wali-go/` (about 90 MB).
+- The archive `wali_go` (made by `scripts/wali-inputs.nu pack --inputs
+  wali_go` from `build/wali-go/`, 94 MB) is published as the pre-release
+  wali-go-inputs-1 and pinned in `image/pins.nuon`.
 - The patched Go lives as `image/go-wali.patch` here; the runtime side on
   wali-runtime's branch `go/wasip1` (2bab289), not merged. The Rust and
   Nushell tracks still use the pinned runtime from before it.

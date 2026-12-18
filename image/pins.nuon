@@ -94,10 +94,11 @@
   # (overlays, environment, the editor's gopls on a second console), and
   # disk/: Go with image/go-wali.patch built for wasip1, gopls, nu and the
   # warm caches (scripts/build-wali-go.sh). Packed from build/wali-go/ by
-  # `scripts/wali-inputs.nu pack --inputs wali_go`. Not published yet.
+  # `scripts/wali-inputs.nu pack --inputs wali_go`. Published as the
+  # pre-release wali-go-inputs-1.
   wali_go: {
-    url: null
-    sha256: null
-    size: null
+    url: "https://github.com/stormlantern-dev/tech-course/releases/download/wali-go-inputs-1/wali-go-inputs.tar.gz"
+    sha256: "515bbcce6af08eb545dd75ff1e42d957ecc103a9382af6edbf35fdb86acd24ca"
+    size: 93937065
   }
 }
