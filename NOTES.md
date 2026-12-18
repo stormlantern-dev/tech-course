@@ -2634,7 +2634,7 @@ of main); "wali" is this branch.
 
 `tests/go.mjs`, all 28 lessons (every starter fails its check, every
 solution passes; no console errors): Chromium median 4.0 s per check
-(starter) and 4.1 s (solution), Firefox 3.3 s and 3.3 s; the slowest is
+(starter) and 4.0 s (solution), Firefox 3.1 s and 3.3 s; the slowest is
 lesson 17 (four mutants, five `go test` runs: 14.5 s and 9.0 s).
 
 **First visit.** wali: the server sent 40.4 MB until the welcome text
@@ -2656,6 +2656,16 @@ standard library under `fmt` compiled in the guest) `go build` took
 (compile 52.6 MB, gopls 57 MB, go 30 MB, nu 39 MB, vet, link and asm, the
 standard library's sources 58 MB, build cache 99 MB, gopls cache 11 MB).
 A hello world built in the guest is a 3.1 MB wasm module.
+
+### Verified (2026-12-18, this branch, headless Chromium and Firefox)
+
+- `tests/go.mjs`: all 28 lessons, both browsers (above).
+- `tests/ide.mjs`: Run, Check, gopls completion and diagnostics, a
+  reload, Start over, the narrow layout; both browsers, no console errors.
+- `tests/sw.mjs --track go` (both browsers) and `--track nushell`.
+- `tests/rust.mjs` and `tests/nushell.mjs`, both browsers, with the
+  changed `web/wali.js` and `web/main.js`.
+- `nu tracks/go/test-lessons.nu` on the host with the changed trainer.
 
 ### Open
 
