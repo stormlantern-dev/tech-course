@@ -181,10 +181,12 @@ function cpioOf(files) {
  * ReadableStream of bytes), write(text), resize(cols, rows) and ended.
  *
  * assets.rustdisk (the Rust toolchain disk) or assets.disk (a disk with nu,
- * mounted at assets.mount), and courseFs (~/course) are optional; `files`
- * are put into the guest before init starts.
+ * mounted at assets.mount), assets.args (more kernel arguments), courseFs
+ * (~/course) and lsp (a language server's path in the guest; the result's
+ * `lsp` is its stdin and stdout) are optional; `files` are put into the
+ * guest before init starts.
  */
-export async function bootWali({ assets, courseFs, files, host, cols, rows, memoryMiB, status, mark }) {
+export async function bootWali({ assets, courseFs, files, host, cols, rows, memoryMiB, lsp, status, mark }) {
   const diskUrl = assets.rustdisk ?? assets.disk;
   // The Rust track's cache keeps its old name, so returning visitors keep it.
   const cacheName = assets.rustdisk ? "course-rustdisk-v1" : `course-disk-${host}-v1`;
@@ -228,6 +230,20 @@ export async function bootWali({ assets, courseFs, files, host, cols, rows, memo
     plugins.push(disk.device);
   }
   if (courseFs) plugins.push(fileSystemDevice(courseFs, { tag: "course", cache: false }));
+  // The track's own kernel arguments (track.nuon's wali_args: the Go
+  // course's environment and cache overlays).
+  args.push(...(assets.args ?? []));
+  // A language server for the editor (lsp: its path in the guest): init
+  // starts it on a second console, /dev/hvc1, and its stdin and stdout are
+  // these streams (lsp.js speaks LSP over them). The guest answers only
+  // when spoken to, so input must not wait for its first output.
+  let lspPort = null;
+  if (lsp) {
+    const toGuest = new TransformStream(), fromGuest = new TransformStream();
+    plugins.push(rt.consoleDevice(toGuest.readable, fromGuest.writable, { outputFirst: false }));
+    args.push(`wali_lsp=${lsp}`);
+    lspPort = { stdin: toGuest.writable, stdout: fromGuest.readable };
+  }
   status("booting…");
   const machine = await rt.bootMachine({ cpus: 1, args, initcpio, plugins });
   mark("booted");
@@ -245,5 +261,6 @@ export async function bootWali({ assets, courseFs, files, host, cols, rows, memo
     ended: machine.closed.then(() => ({ stopped: true })),
     disk,
     machine,
+    lsp: lspPort,
   };
 }

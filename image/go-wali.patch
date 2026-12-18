@@ -1,0 +1,869 @@
+diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
+index b16709ed..9a1f6f39 100644
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_other.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build !unix && !windows
++//go:build !unix && !windows && !wasip1
+ 
+ package filelock
+ 
+diff --git a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+index 6f73b1bf..79ec6931 100644
+--- a/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
++++ b/src/cmd/go/internal/lockedfile/internal/filelock/filelock_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd
++//go:build darwin || dragonfly || freebsd || illumos || linux || netbsd || openbsd || wasip1
+ 
+ package filelock
+ 
+diff --git a/src/cmd/link/internal/ld/data.go b/src/cmd/link/internal/ld/data.go
+index 4a27db5a..2393ee99 100644
+--- a/src/cmd/link/internal/ld/data.go
++++ b/src/cmd/link/internal/ld/data.go
+@@ -2993,6 +2993,12 @@ func splitTextSections(ctxt *Link) bool {
+ // Keep in sync with wasm_exec.js.
+ const wasmMinDataAddr = 4096 + 8192
+ 
++// On wasip1 (the wali port: programs run as processes of a Linux kernel
++// compiled to wasm, through a WASI layer in its runtime), data starts at
++// 1 MiB instead: the runtime uses [4096, 1 MiB) as scratch space for the
++// structs and strings it passes to the kernel on the program's behalf.
++const wasip1MinDataAddr = 1 << 20
++
+ // address assigns virtual addresses to all segments and sections and
+ // returns all segments in file order.
+ func (ctxt *Link) address() []*sym.Segment {
+@@ -3010,6 +3016,9 @@ func (ctxt *Link) address() []*sym.Segment {
+ 		if ctxt.IsWasm() && i == 0 && va < wasmMinDataAddr {
+ 			va = wasmMinDataAddr
+ 		}
++		if ctxt.IsWasm() && i == 0 && ctxt.HeadType == objabi.Hwasip1 && va < wasip1MinDataAddr {
++			va = wasip1MinDataAddr
++		}
+ 	}
+ 
+ 	Segtext.Length = va - uint64(*FlagTextAddr)
+diff --git a/src/cmd/link/internal/wasm/asm.go b/src/cmd/link/internal/wasm/asm.go
+index d8f4a3cd..cc0d6184 100644
+--- a/src/cmd/link/internal/wasm/asm.go
++++ b/src/cmd/link/internal/wasm/asm.go
+@@ -246,7 +246,7 @@ func asmb2(ctxt *ld.Link, ldr *loader.Loader) {
+ 	}
+ 
+ 	writeTypeSec(ctxt, types)
+-	writeImportSec(ctxt, hostImports)
++	writeImportSec(ctxt, ldr, hostImports)
+ 	writeFunctionSec(ctxt, fns)
+ 	writeTableSec(ctxt, fns)
+ 	writeMemorySec(ctxt, ldr)
+@@ -316,10 +316,23 @@ func writeTypeSec(ctxt *ld.Link, types []*wasmFuncType) {
+ 
+ // writeImportSec writes the section that lists the functions that get
+ // imported from the WebAssembly host, usually JavaScript.
+-func writeImportSec(ctxt *ld.Link, hostImports []*wasmFunc) {
++func writeImportSec(ctxt *ld.Link, ldr *loader.Loader, hostImports []*wasmFunc) {
+ 	sizeOffset := writeSecHeader(ctxt, sectionImport)
+ 
+-	writeUleb128(ctxt.Out, uint64(len(hostImports))) // number of imports
++	// wasip1 (the wali port): the linear memory is imported, shared, so that
++	// the runtime can run the program as a process of its wasm Linux kernel,
++	// whose clone with CLONE_VM shares it (see writeMemorySec).
++	n := uint64(len(hostImports))
++	if buildcfg.GOOS == "wasip1" {
++		n++
++	}
++	writeUleb128(ctxt.Out, n) // number of imports
++	if buildcfg.GOOS == "wasip1" {
++		writeName(ctxt.Out, "env")
++		writeName(ctxt.Out, "memory")
++		ctxt.Out.WriteByte(0x02) // memory import
++		writeMemoryLimits(ctxt, ldr)
++	}
+ 	for _, fn := range hostImports {
+ 		if fn.Module != "" {
+ 			writeName(ctxt.Out, fn.Module)
+@@ -365,18 +378,34 @@ func writeTableSec(ctxt *ld.Link, fns []*wasmFunc) {
+ // writeMemorySec writes the section that declares linear memories. Currently one linear memory is being used.
+ // Linear memory always starts at address zero. More memory can be requested with the GrowMemory instruction.
+ func writeMemorySec(ctxt *ld.Link, ldr *loader.Loader) {
++	if buildcfg.GOOS == "wasip1" {
++		return // imported (writeImportSec)
++	}
+ 	sizeOffset := writeSecHeader(ctxt, sectionMemory)
+ 
++	writeUleb128(ctxt.Out, 1) // number of memories
++	writeMemoryLimits(ctxt, ldr)
++
++	writeSecSize(ctxt, sizeOffset)
++}
++
++// writeMemoryLimits writes the limits of the linear memory. On wasip1 (the
++// wali port) it is shared, which needs a maximum: 4 GiB, the most a wasm32
++// memory can have; the runtime may cap it lower.
++func writeMemoryLimits(ctxt *ld.Link, ldr *loader.Loader) {
+ 	dataEnd := uint64(ldr.SymValue(ldr.Lookup("runtime.end", 0)))
+ 	var initialSize = dataEnd + 1<<20 // 1 MB, for runtime init allocating a few pages
+ 
+ 	const wasmPageSize = 64 << 10 // 64KB
+ 
+-	writeUleb128(ctxt.Out, 1)                        // number of memories
++	if buildcfg.GOOS == "wasip1" {
++		ctxt.Out.WriteByte(0x03)                         // shared, with a maximum
++		writeUleb128(ctxt.Out, initialSize/wasmPageSize) // minimum (initial) memory size
++		writeUleb128(ctxt.Out, 65536)                    // maximum: 4 GiB
++		return
++	}
+ 	ctxt.Out.WriteByte(0x00)                         // no maximum memory size
+ 	writeUleb128(ctxt.Out, initialSize/wasmPageSize) // minimum (initial) memory size
+-
+-	writeSecSize(ctxt, sizeOffset)
+ }
+ 
+ // writeGlobalSec writes the section that declares global variables.
+diff --git a/src/internal/syscall/unix/eaccess_wasip1.go b/src/internal/syscall/unix/eaccess_wasip1.go
+new file mode 100644
+index 00000000..1cd9c660
+--- /dev/null
++++ b/src/internal/syscall/unix/eaccess_wasip1.go
+@@ -0,0 +1,14 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build wasip1
++
++package unix
++
++import "syscall"
++
++// Eaccess checks the effective access of path (needs the runtime's gowali imports).
++func Eaccess(path string, mode uint32) error {
++	return syscall.Access(path, mode)
++}
+diff --git a/src/os/exec/lp_unix.go b/src/os/exec/lp_unix.go
+index d3b10cc4..dacc2917 100644
+--- a/src/os/exec/lp_unix.go
++++ b/src/os/exec/lp_unix.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build unix
++//go:build unix || wasip1
+ 
+ package exec
+ 
+diff --git a/src/os/exec/lp_wasm.go b/src/os/exec/lp_wasm.go
+index 1de9076e..b5ff5025 100644
+--- a/src/os/exec/lp_wasm.go
++++ b/src/os/exec/lp_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build js && wasm
+ 
+ package exec
+ 
+diff --git a/src/os/executable_wasip1.go b/src/os/executable_wasip1.go
+new file mode 100644
+index 00000000..126a6bb4
+--- /dev/null
++++ b/src/os/executable_wasip1.go
+@@ -0,0 +1,13 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build wasip1
++
++package os
++
++// The runtime runs wasip1 programs as processes of a Linux kernel, whose
++// /proc names the program's file.
++func executable() (string, error) {
++	return Readlink("/proc/self/exe")
++}
+diff --git a/src/os/executable_wasm.go b/src/os/executable_wasm.go
+index a88360c1..92556ace 100644
+--- a/src/os/executable_wasm.go
++++ b/src/os/executable_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build js && wasm
+ 
+ package os
+ 
+diff --git a/src/os/pipe_wasip1.go b/src/os/pipe_wasip1.go
+new file mode 100644
+index 00000000..0558c510
+--- /dev/null
++++ b/src/os/pipe_wasip1.go
+@@ -0,0 +1,21 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build wasip1
++
++package os
++
++import "syscall"
++
++// Pipe returns a connected pair of Files; reads from r return bytes written to w.
++// It returns the files and an error, if any.
++//
++// On wasip1 this needs the runtime's gowali imports (syscall/wali_wasip1.go).
++func Pipe() (r *File, w *File, err error) {
++	var p [2]int
++	if e := syscall.Pipe(p[0:]); e != nil {
++		return nil, nil, NewSyscallError("pipe", e)
++	}
++	return newFile(p[0], "|0", kindPipe, false), newFile(p[1], "|1", kindPipe, false), nil
++}
+diff --git a/src/os/pipe_wasm.go b/src/os/pipe_wasm.go
+index 87a29b1f..cffd5c23 100644
+--- a/src/os/pipe_wasm.go
++++ b/src/os/pipe_wasm.go
+@@ -2,7 +2,7 @@
+ // Use of this source code is governed by a BSD-style
+ // license that can be found in the LICENSE file.
+ 
+-//go:build wasm
++//go:build js && wasm
+ 
+ package os
+ 
+@@ -11,6 +11,6 @@ import "syscall"
+ // Pipe returns a connected pair of Files; reads from r return bytes written to w.
+ // It returns the files and an error, if any.
+ func Pipe() (r *File, w *File, err error) {
+-	// Neither GOOS=js nor GOOS=wasip1 have pipes.
++	// GOOS=js has no pipes.
+ 	return nil, nil, NewSyscallError("pipe", syscall.ENOSYS)
+ }
+diff --git a/src/os/stat_wasip1.go b/src/os/stat_wasip1.go
+index dcf2e38d..c64deda8 100644
+--- a/src/os/stat_wasip1.go
++++ b/src/os/stat_wasip1.go
+@@ -32,13 +32,17 @@ func fillFileStatFromSys(fs *fileStat, name string) {
+ 		fs.mode |= ModeSymlink
+ 	}
+ 
+-	// WASI does not support unix-like permissions, but Go programs are likely
+-	// to expect the permission bits to not be zero so we set defaults to help
+-	// avoid breaking applications that are migrating to WASM.
+-	if fs.sys.Filetype == syscall.FILETYPE_DIRECTORY {
+-		fs.mode |= 0700
+-	} else {
+-		fs.mode |= 0600
++	// The permission bits: from the runtime when it gives them (wali-runtime
++	// does), else defaults (see syscall.setDefaultMode).
++	fs.mode |= FileMode(fs.sys.Mode & 0777)
++	if fs.sys.Mode&syscall.S_ISUID != 0 {
++		fs.mode |= ModeSetuid
++	}
++	if fs.sys.Mode&syscall.S_ISGID != 0 {
++		fs.mode |= ModeSetgid
++	}
++	if fs.sys.Mode&syscall.S_ISVTX != 0 {
++		fs.mode |= ModeSticky
+ 	}
+ }
+ 
+diff --git a/src/os/wait_unimp.go b/src/os/wait_unimp.go
+index 810e35da..0655e030 100644
+--- a/src/os/wait_unimp.go
++++ b/src/os/wait_unimp.go
+@@ -5,7 +5,7 @@
+ // aix, darwin, js/wasm, openbsd, solaris and wasip1/wasm don't implement
+ // waitid/wait6.
+ 
+-//go:build aix || darwin || (js && wasm) || openbsd || solaris || wasip1
++//go:build aix || darwin || (js && wasm) || openbsd || solaris
+ 
+ package os
+ 
+diff --git a/src/os/wait_wasip1.go b/src/os/wait_wasip1.go
+new file mode 100644
+index 00000000..acde02cc
+--- /dev/null
++++ b/src/os/wait_wasip1.go
+@@ -0,0 +1,38 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build wasip1
++
++package os
++
++import (
++	"syscall"
++	"time"
++)
++
++const _WNOWAIT = 0x1000000
++
++// blockUntilWaitable blocks until a call to p.Wait will succeed immediately.
++// A wasip1 program has one thread: a blocking wait would stop every
++// goroutine, including those that drain the child's pipes, so this polls
++// (without reaping) and sleeps in between, which lets them run.
++func (p *Process) blockUntilWaitable() (bool, error) {
++	d := 100 * time.Microsecond
++	for {
++		var st syscall.WaitStatus
++		pid, err := ignoringEINTR2(func() (int, error) {
++			return syscall.Wait4(p.Pid, &st, syscall.WNOHANG|_WNOWAIT, nil)
++		})
++		if err != nil {
++			return false, NewSyscallError("waitid", err)
++		}
++		if pid != 0 {
++			return true, nil
++		}
++		time.Sleep(d)
++		if d < 16*time.Millisecond {
++			d *= 2
++		}
++	}
++}
+diff --git a/src/runtime/lock_wasip1.go b/src/runtime/lock_wasip1.go
+index 9bf5a4bc..06dc40de 100644
+--- a/src/runtime/lock_wasip1.go
++++ b/src/runtime/lock_wasip1.go
+@@ -6,6 +6,8 @@
+ 
+ package runtime
+ 
++import "unsafe"
++
+ // wasm has no support for threads yet. There is no preemption.
+ // See proposal: https://github.com/WebAssembly/threads
+ // Waiting for a mutex or timeout is implemented as a busy loop
+@@ -74,6 +76,25 @@ func notewakeup(n *note) {
+ 		throw("notewakeup - double wakeup")
+ 	}
+ 	n.key = 1
++	for i := range noteWaiters {
++		if w := &noteWaiters[i]; w.n == uintptr(unsafe.Pointer(n)) {
++			gp := w.gp.ptr()
++			w.n, w.gp = 0, 0
++			goready(gp, 1)
++			break
++		}
++	}
++}
++
++// noteWaiters are the goroutines parked in notetsleepg without a timeout
++// (the os/signal loop, profile readers), woken by notewakeup. Spinning
++// with Gosched instead keeps the run queue from ever emptying, so the
++// scheduler never polls for I/O: a pipe read would never complete.
++// Plain words, not pointers: notewakeup runs where write barriers are
++// prohibited.
++var noteWaiters [8]struct {
++	n  uintptr
++	gp guintptr
+ }
+ 
+ func notesleep(n *note) {
+@@ -92,6 +113,21 @@ func notetsleepg(n *note, ns int64) bool {
+ 		throw("notetsleepg on g0")
+ 	}
+ 
++	if ns < 0 {
++		if n.key != 0 {
++			return true
++		}
++		for i := range noteWaiters {
++			if w := &noteWaiters[i]; w.n == 0 {
++				w.n = uintptr(unsafe.Pointer(n))
++				w.gp.set(gp)
++				gopark(nil, nil, waitReasonSleep, traceBlockForever, 1)
++				return true
++			}
++		}
++		throw("notetsleepg: too many waiters")
++	}
++
+ 	deadline := nanotime() + ns
+ 	for {
+ 		if n.key != 0 {
+diff --git a/src/syscall/fs_wasip1.go b/src/syscall/fs_wasip1.go
+index 2be32b24..869081b9 100644
+--- a/src/syscall/fs_wasip1.go
++++ b/src/syscall/fs_wasip1.go
+@@ -576,7 +576,8 @@ func openat(dirFd int32, pathPtr *byte, pathLen size, openmode int, perm uint32)
+ 	}
+ 
+ 	var fd int32
+-	errno := path_open(
++	// gowali's path_open also takes the new file's mode (wali_wasip1.go).
++	errno := gowali_path_open(
+ 		dirFd,
+ 		lflags,
+ 		pathPtr,
+@@ -585,6 +586,7 @@ func openat(dirFd int32, pathPtr *byte, pathLen size, openmode int, perm uint32)
+ 		rights,
+ 		fileRights,
+ 		fdflags,
++		perm,
+ 		&fd,
+ 	)
+ 	if errno == EISDIR && oflags == 0 && fdflags == 0 && ((rights & writeRights) == 0) {
+@@ -680,6 +682,13 @@ func Fstat(fd int, st *Stat_t) error {
+ }
+ 
+ func setDefaultMode(st *Stat_t) {
++	// wali-runtime puts the file's mode in the filestat's padding after the
++	// file type, marked by the top bit (see syscall/wali_wasip1.go).
++	if m := (*uint32)(unsafe.Add(unsafe.Pointer(st), 20)); *m&0x80000000 != 0 {
++		st.Mode = int(*m & 0o7777)
++		*m = 0
++		return
++	}
+ 	// WASI does not support unix-like permissions, but Go programs are likely
+ 	// to expect the permission bits to not be zero so we set defaults to help
+ 	// avoid breaking applications that are migrating to WASM.
+@@ -708,15 +717,7 @@ func Rmdir(path string) error {
+ 	return errnoErr(errno)
+ }
+ 
+-func Chmod(path string, mode uint32) error {
+-	var stat Stat_t
+-	return Stat(path, &stat)
+-}
+ 
+-func Fchmod(fd int, mode uint32) error {
+-	var stat Stat_t
+-	return Fstat(fd, &stat)
+-}
+ 
+ func Chown(path string, uid, gid int) error {
+ 	return ENOSYS
+@@ -931,17 +932,8 @@ func Seek(fd int, offset int64, whence int) (int64, error) {
+ 	return int64(newoffset), errnoErr(errno)
+ }
+ 
+-func Dup(fd int) (int, error) {
+-	return 0, ENOSYS
+-}
+ 
+-func Dup2(fd, newfd int) error {
+-	return ENOSYS
+-}
+ 
+-func Pipe(fd []int) error {
+-	return ENOSYS
+-}
+ 
+ func RandomGet(b []byte) error {
+ 	// random_get in WASI preview1 takes a 32-bit length.
+diff --git a/src/syscall/syscall_wasip1.go b/src/syscall/syscall_wasip1.go
+index 9b5f502e..8548093a 100644
+--- a/src/syscall/syscall_wasip1.go
++++ b/src/syscall/syscall_wasip1.go
+@@ -297,15 +297,6 @@ const (
+ 
+ type WaitStatus uint32
+ 
+-func (w WaitStatus) Exited() bool       { return false }
+-func (w WaitStatus) ExitStatus() int    { return 0 }
+-func (w WaitStatus) Signaled() bool     { return false }
+-func (w WaitStatus) Signal() Signal     { return 0 }
+-func (w WaitStatus) CoreDump() bool     { return false }
+-func (w WaitStatus) Stopped() bool      { return false }
+-func (w WaitStatus) Continued() bool    { return false }
+-func (w WaitStatus) StopSignal() Signal { return 0 }
+-func (w WaitStatus) TrapCause() int     { return 0 }
+ 
+ // Rusage is a placeholder to allow compilation of the [os/exec] package
+ // because we need Go programs to be portable across platforms. WASI does
+@@ -327,8 +318,6 @@ type ProcAttr struct {
+ 	Sys   *SysProcAttr
+ }
+ 
+-type SysProcAttr struct {
+-}
+ 
+ func Syscall(trap, a1, a2, a3 uintptr) (r1, r2 uintptr, err Errno) {
+ 	return 0, 0, ENOSYS
+@@ -373,13 +362,6 @@ func Getgroups() ([]int, error) {
+ 	return []int{1}, nil
+ }
+ 
+-func Getpid() int {
+-	return 3
+-}
+-
+-func Getppid() int {
+-	return 2
+-}
+ 
+ func Gettimeofday(tv *Timeval) error {
+ 	var time timestamp
+@@ -390,33 +372,13 @@ func Gettimeofday(tv *Timeval) error {
+ 	return nil
+ }
+ 
+-func Kill(pid int, signum Signal) error {
+-	// WASI does not have the notion of processes nor signal handlers.
+-	//
+-	// Any signal that the application raises to the process itself will
+-	// be interpreted as being cause for termination.
+-	if pid > 0 && pid != Getpid() {
+-		return ESRCH
+-	}
+-	ProcExit(128 + int32(signum))
+-	return nil
+-}
+ 
+ func Sendfile(outfd int, infd int, offset *int64, count int) (written int, err error) {
+ 	return 0, ENOSYS
+ }
+ 
+-func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
+-	return 0, 0, ENOSYS
+-}
+ 
+-func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (wpid int, err error) {
+-	return 0, ENOSYS
+-}
+ 
+-func Umask(mask int) int {
+-	return 0
+-}
+ 
+ type Timespec struct {
+ 	Sec  int64
+diff --git a/src/syscall/wali_wasip1.go b/src/syscall/wali_wasip1.go
+new file mode 100644
+index 00000000..78b966d9
+--- /dev/null
++++ b/src/syscall/wali_wasip1.go
+@@ -0,0 +1,313 @@
++// Copyright 2026 The Go Authors. All rights reserved.
++// Use of this source code is governed by a BSD-style
++// license that can be found in the LICENSE file.
++
++//go:build wasip1
++
++package syscall
++
++// Processes, pipes and file modes for wasip1 programs run by wali-runtime:
++// a Linux kernel compiled to wasm, which runs wasip1 programs as its own
++// processes through a WASI layer. These imports, in the "gowali" module,
++// are what WASI preview 1 lacks; the runtime implements them with the
++// kernel's syscalls. Errors are WASI errno values, as for every other
++// import here. A host without them refuses to instantiate the program.
++
++import (
++	"runtime"
++	"sync"
++	"unsafe"
++)
++
++// ForkLock is taken for writing around starting a process.
++var ForkLock sync.RWMutex
++
++//go:wasmimport gowali spawn
++//go:noescape
++func gowali_spawn(desc unsafe.Pointer) int32
++
++//go:wasmimport gowali wait4
++//go:noescape
++func gowali_wait4(pid int32, status unsafe.Pointer, options int32) int32
++
++//go:wasmimport gowali kill
++func gowali_kill(pid int32, sig int32) Errno
++
++//go:wasmimport gowali pipe
++//go:noescape
++func gowali_pipe(fds unsafe.Pointer) Errno
++
++//go:wasmimport gowali getpid
++func gowali_getpid() int32
++
++//go:wasmimport gowali getppid
++func gowali_getppid() int32
++
++//go:wasmimport gowali path_open
++//go:noescape
++func gowali_path_open(fd int32, dirflags lookupflags, path *byte, pathLen size, oflags oflags, fsRightsBase rights, fsRightsInheriting rights, fsFlags fdflags, mode uint32, result *int32) Errno
++
++//go:wasmimport gowali chmod
++//go:noescape
++func gowali_chmod(dirfd int32, path *byte, pathLen size, mode uint32) Errno
++
++//go:wasmimport gowali fchmod
++func gowali_fchmod(fd int32, mode uint32) Errno
++
++//go:wasmimport gowali access
++//go:noescape
++func gowali_access(dirfd int32, path *byte, pathLen size, mode uint32) Errno
++
++//go:wasmimport gowali umask
++func gowali_umask(mask int32) int32
++
++//go:wasmimport gowali dup
++func gowali_dup(fd int32) int32
++
++//go:wasmimport gowali dup2
++func gowali_dup2(fd int32, newfd int32) Errno
++
++// Linux wait status layout.
++const (
++	mask    = 0x7F
++	core    = 0x80
++	exited  = 0x00
++	stopped = 0x7F
++	shift   = 8
++
++	WNOHANG    = 0x1
++	WUNTRACED  = 0x2
++	WEXITED    = 0x4
++	WCONTINUED = 0x8
++)
++
++func (w WaitStatus) Exited() bool    { return w&mask == exited }
++func (w WaitStatus) Signaled() bool  { return w&mask != stopped && w&mask != exited }
++func (w WaitStatus) Stopped() bool   { return w&0xFF == stopped }
++func (w WaitStatus) Continued() bool { return w == 0xFFFF }
++func (w WaitStatus) CoreDump() bool  { return w.Signaled() && w&core != 0 }
++
++func (w WaitStatus) ExitStatus() int {
++	if !w.Exited() {
++		return -1
++	}
++	return int(w>>shift) & 0xFF
++}
++
++// linuxSignal maps a Linux signal number to WASI's numbering (which has no
++// SIGSTKFLT, 16 on Linux); the runtime maps the other way for Kill.
++func linuxSignal(s uint32) Signal {
++	if s > 16 {
++		s--
++	}
++	return Signal(s)
++}
++
++func (w WaitStatus) Signal() Signal {
++	if !w.Signaled() {
++		return 0
++	}
++	return linuxSignal(uint32(w & mask))
++}
++
++func (w WaitStatus) StopSignal() Signal {
++	if !w.Stopped() {
++		return 0
++	}
++	return linuxSignal(uint32(w>>shift) & 0xFF)
++}
++
++func (w WaitStatus) TrapCause() int { return -1 }
++
++func Getpid() int  { return int(gowali_getpid()) }
++func Getppid() int { return int(gowali_getppid()) }
++
++func Kill(pid int, signum Signal) error {
++	return errnoErr(gowali_kill(int32(pid), int32(signum)))
++}
++
++func Umask(mask int) int { return int(gowali_umask(int32(mask))) }
++
++func Dup(fd int) (int, error) {
++	r := gowali_dup(int32(fd))
++	if r < 0 {
++		return -1, Errno(-r)
++	}
++	return int(r), nil
++}
++
++func Dup2(fd, newfd int) error {
++	return errnoErr(gowali_dup2(int32(fd), int32(newfd)))
++}
++
++// Pipe makes a pipe whose ends are closed on exec.
++func Pipe(fd []int) error {
++	if len(fd) != 2 {
++		return EINVAL
++	}
++	var p [2]int32
++	if e := gowali_pipe(unsafe.Pointer(&p)); e != 0 {
++		return e
++	}
++	fd[0], fd[1] = int(p[0]), int(p[1])
++	return nil
++}
++
++func Chmod(path string, mode uint32) error {
++	if path == "" {
++		return EINVAL
++	}
++	dirFd, pathPtr, pathLen := preparePath(path)
++	return errnoErr(gowali_chmod(dirFd, pathPtr, pathLen, mode))
++}
++
++func Fchmod(fd int, mode uint32) error {
++	return errnoErr(gowali_fchmod(int32(fd), mode))
++}
++
++// Access checks path with the kernel's faccessat (mode: R_OK 4, W_OK 2, X_OK 1).
++func Access(path string, mode uint32) error {
++	if path == "" {
++		return EINVAL
++	}
++	dirFd, pathPtr, pathLen := preparePath(path)
++	return errnoErr(gowali_access(dirFd, pathPtr, pathLen, mode))
++}
++
++// SysProcAttr holds what a wasip1 program may ask of a new process.
++type SysProcAttr struct {
++	Setsid  bool // start a new session
++	Setpgid bool // set the process group ID to Pgid, or, if Pgid == 0, to the new child's process ID
++	Pgid    int
++}
++
++var zeroProcAttr ProcAttr
++var zeroSysProcAttr SysProcAttr
++
++func cstring(s string) []byte {
++	b := make([]byte, len(s)+1)
++	copy(b, s)
++	return b
++}
++
++func addr(p unsafe.Pointer) uint32 { return uint32(uintptr(p)) }
++
++func StartProcess(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
++	return forkExec(argv0, argv, attr)
++}
++
++func ForkExec(argv0 string, argv []string, attr *ProcAttr) (pid int, err error) {
++	pid, _, err = forkExec(argv0, argv, attr)
++	return pid, err
++}
++
++func forkExec(argv0 string, argv []string, attr *ProcAttr) (pid int, handle uintptr, err error) {
++	if attr == nil {
++		attr = &zeroProcAttr
++	}
++	sys := attr.Sys
++	if sys == nil {
++		sys = &zeroSysProcAttr
++	}
++	// The child starts in the directory asked for, else in this program's
++	// own (wasip1 keeps the working directory in the program), and its
++	// PWD says so: a wasip1 child takes its working directory from it.
++	dir := cwd
++	if attr.Dir != "" {
++		if isAbs(attr.Dir) {
++			dir = joinPath("/", attr.Dir)
++		} else {
++			dir = joinPath(cwd, attr.Dir)
++		}
++	}
++	env := make([]string, 0, len(attr.Env)+1)
++	for _, e := range attr.Env {
++		if len(e) >= 4 && e[:4] == "PWD=" {
++			continue
++		}
++		env = append(env, e)
++	}
++	env = append(env, "PWD="+dir)
++	// A relative path is looked up after the change of directory, as on Linux.
++	path := cstring(argv0)
++	dirb := cstring(dir)
++	keep := make([][]byte, 0, len(argv)+len(env))
++	strs := func(ss []string) []uint32 {
++		p := make([]uint32, len(ss)+1)
++		for i, s := range ss {
++			b := cstring(s)
++			keep = append(keep, b)
++			p[i] = addr(unsafe.Pointer(&b[0]))
++		}
++		return p
++	}
++	av := strs(argv)
++	ev := strs(env)
++	fds := make([]int32, len(attr.Files)+1)
++	for i, f := range attr.Files {
++		if f == ^uintptr(0) {
++			fds[i] = -1
++		} else {
++			fds[i] = int32(f)
++		}
++	}
++	var flags uint32
++	if sys.Setsid {
++		flags |= 1
++	}
++	if sys.Setpgid {
++		flags |= 2
++	}
++	// The descriptor the runtime reads (and the child writes err into).
++	desc := [9]uint32{
++		addr(unsafe.Pointer(&path[0])),
++		addr(unsafe.Pointer(&av[0])),
++		addr(unsafe.Pointer(&ev[0])),
++		addr(unsafe.Pointer(&dirb[0])),
++		uint32(len(attr.Files)),
++		addr(unsafe.Pointer(&fds[0])),
++		flags,
++		uint32(sys.Pgid),
++		0,
++	}
++	ForkLock.Lock()
++	r := gowali_spawn(unsafe.Pointer(&desc))
++	ForkLock.Unlock()
++	runtime.KeepAlive(path)
++	runtime.KeepAlive(dirb)
++	runtime.KeepAlive(keep)
++	runtime.KeepAlive(av)
++	runtime.KeepAlive(ev)
++	runtime.KeepAlive(fds)
++	if r < 0 {
++		return 0, 0, Errno(-r)
++	}
++	return int(r), 0, nil
++}
++
++func Wait4(pid int, wstatus *WaitStatus, options int, rusage *Rusage) (wpid int, err error) {
++	var st int32
++	r := gowali_wait4(int32(pid), unsafe.Pointer(&st), int32(options))
++	if r < 0 {
++		return 0, Errno(-r)
++	}
++	if wstatus != nil {
++		*wstatus = WaitStatus(st)
++	}
++	return int(r), nil
++}
++
++//go:wasmimport gowali flock
++func gowali_flock(fd int32, how int32) Errno
++
++const (
++	LOCK_SH = 0x1
++	LOCK_EX = 0x2
++	LOCK_NB = 0x4
++	LOCK_UN = 0x8
++)
++
++// Flock applies or removes an advisory lock (flock(2)) on the open file fd.
++func Flock(fd int, how int) error {
++	return errnoErr(gowali_flock(int32(fd), int32(how)))
++}

@@ -21,9 +21,10 @@ unkernel's own notices for third-party code are in
 `vendor/unkernel/THIRD-PARTY.md`, and its licenses in
 `vendor/unkernel/LICENSE` (GPL-2.0) and `vendor/unkernel/LICENSE-MIT`.
 
-## In the Go course image (`distros/course-<h>.erofs`)
+## In the Go course image (`distros/course-<h>.erofs`, through v0.5.0)
 
-The Go track's image is unkernel's Alpine Linux 3.24.4 image
+Through v0.5.0 the Go track ran on unkernel (since then it runs on Linux
+for wasm: "The Go track", below). Its image was unkernel's Alpine Linux 3.24.4 image
 (`alpine-3.24.4-aa1e8647561e5a49`) with Nushell, the course files, the Go
 toolchain and a Go build cache made from it (compiled standard library
 packages, Go's own code). Until v0.4.0 the Nushell track had such an image
@@ -66,7 +67,7 @@ available from the upstream locations listed above (unkernel at tag
 
 ## The Rust and Nushell tracks (`dist/rust/`, `dist/nushell/`)
 
-These tracks run on another system than the Go track: Linux compiled to
+These tracks run on another system than the Go track did through v0.5.0: Linux compiled to
 WebAssembly, where every guest program is a wasm32 module. Nothing of
 unkernel or Alpine is in them. The table is the Rust track's; the Nushell
 track ships the same runtime and kernel, and instead of the initramfs and
@@ -87,6 +88,19 @@ The Rust track:
 | The guest's root (`distros/initramfs-<h>.cpio.gz`): our init (PID 1), the cargo configuration, `lld` (the linker), the CA bundle and the crates the lessons use | | ours: MIT; lld: Apache-2.0 WITH LLVM-exception; CA bundle: MPL-2.0 (Mozilla's, unmodified); crates: MIT, Apache-2.0, Unicode-3.0, Zlib | wali-runtime (`guest/`); LLVM from the rustc source tarball below; the crates' versions in their `.cargo-checksum.json`, from crates.io |
 | The toolchain (`rustdisk/`): rustc, cargo, clippy, rustfmt, rust-analyzer and Rust's standard library for `wasm32-wali-linux-musl`, Nushell, and `rust-lld` (ours) | rustc nightly 2026-12-11 (`cb1dc3302`); Nushell 0.117.0 | Rust: MIT OR Apache-2.0; LLVM: Apache-2.0 WITH LLVM-exception; Nushell: MIT; libgit2 (in cargo): GPL-2.0 with the linking exception; a few crates MPL-2.0 (colored, option-ext, im-rc, bitmaps, sized-chunks; in Nushell also cssparser, cssparser-macros, dtoa-short, nucleo-matcher, selectors) | the official `rustc-nightly-src` tarball of that date (with LLVM and every crate), with the patches in the toolchain build's `PATCHES.md`; https://github.com/nushell/nushell/tree/0.117.0; the C library: https://github.com/dlouwers/wali-musl-libc, branch `course` |
 | The course archive (`distros/course-<h>.cpio`): the trainer, the lessons, the shell setup | | MIT | this repository (`tracks/rust/`, `tracks/common/`) |
+
+The Go track (`dist/go/`, after v0.5.0) ships the same runtime pieces
+as the Rust track (the wali-runtime build from its branch `go/wasip1`,
+which adds WASI for Go's programs, and the same kernel), and instead of
+the Rust initramfs and toolchain:
+
+| Component | Version | License | Source |
+| --- | --- | --- | --- |
+| The guest's root (`distros/initramfs-<h>.cpio.gz`): only our init (PID 1) | | MIT | wali-runtime (`guest/init.c`, `guest/pack-initramfs.py`) |
+| Go (`disk/`, mounted at `/usr/local/go`): the go command, gofmt and the compile, link, asm, vet, cover, test2json and buildid tools built for `wasip1/wasm`, Go's standard library sources (without `src/cmd`, tests and testdata), `pkg/include`, and a build cache of compiled standard library and lesson packages | 1.27.4 with `image/go-wali.patch` (reports `go1.27.4-wali1`) | BSD-3-Clause (`/usr/local/go/LICENSE`, `/usr/local/go/PATENTS`); the patch: BSD-3-Clause, as Go | https://go.dev/dl/go1.27.4.src.tar.gz (the source in the linux/amd64 release is the same) and `image/go-wali.patch` in this repository; built by `scripts/build-wali-go.sh` |
+| gopls (`disk/`, `/usr/local/go/bin/gopls`) built for `wasip1/wasm`, with its module dependencies linked in, and its cache | v0.24.0 with `image/gopls-deterministic.patch` | as in the Go image above | as above |
+| Nushell (`disk/`, `/usr/local/go/bin/nu`): the same file as on the Nushell disk | 0.117.0 | as above | as above |
+| The course archive (`distros/course-<h>.cpio`): the trainer, the lessons, the shell setup | | MIT | this repository (`tracks/go/`, `tracks/common/`) |
 
 ghostty-web, Monaco and the font are the same as for the other tracks.
 

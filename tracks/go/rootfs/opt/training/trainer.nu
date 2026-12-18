@@ -1,7 +1,7 @@
 # The Go course trainer: `lesson` opens lessons, `check` checks your code.
 #
-# Loaded from the course user's config.nu. Each lesson is a directory in
-# lessons/ next to this file, named <nn>-<slug>:
+# Loaded from the guest's /opt/wali/setup.nu. Each lesson is a directory
+# in lessons/ next to this file, named <nn>-<slug>:
 #
 #   lesson.nuon   { title, files: [editable files], hint, run?: "go test",
 #                   check: { kind, ... } }
@@ -21,10 +21,13 @@
 # Your copy of a lesson lives in ~/course/<nn>-<slug>/ (COURSE_WORK), made
 # from starter/ the first time you open it.
 #
+# The guest has no coreutils: everything here is Nushell's own commands,
+# go and the programs it builds.
+#
 # Environment (for tests on a host): TRAINING_DIR (default /opt/training),
 # COURSE_WORK (default ~/course), COURSE_STATE (where progress is kept,
-# default ~/.local/share/go-course), COURSE_TIMEOUT (seconds per go
-# command, default 180).
+# default ~/.local/share/go-course), COURSE_TIMEOUT (go test's
+# -timeout in seconds, default 180).
 
 # Catppuccin Mocha
 const C = {
@@ -216,8 +219,6 @@ def "course ensure-work" [l: record] {
     if not ($dest | path exists) {
         mkdir $dest
         cp -r ...(glob ($l.dir | path join starter "*")) $dest
-        # The image's files are read-only; the learner's copy is theirs.
-        chmod -R u+w $dest
     }
     $dest
 }
@@ -287,7 +288,6 @@ def --env lesson [
         if ($dest | path exists) {
             ls --all $dest | get name | each {|f| rm -rf $f } | ignore
             cp -r ...(glob ($l.dir | path join starter "*")) $dest
-            chmod -R u+w $dest
         } else {
             course ensure-work $l | ignore
         }
@@ -322,11 +322,12 @@ def "course here" [] {
     (course progress).current
 }
 
-# Run an external command with a time limit; returns `complete`'s record.
+# Run an external command in a directory; returns `complete`'s record.
+# (The guest has no coreutils, so no timeout(1): go test has its own
+# -timeout, and a program that hangs stops with ctrl-c.)
 def --wrapped "course run" [dir: path, ...cmd: string] {
-    let limit = ($env.COURSE_TIMEOUT? | default "180")
     cd $dir
-    ^timeout $limit ...$cmd | complete
+    ^$cmd.0 ...($cmd | skip 1) | complete
 }
 
 # `go test -json` → { build: [lines], tests: [{ name, ok, output }], ok }.
@@ -369,14 +370,13 @@ def "course show-build" [lines: list<string>] {
 def "course stage" [l: record, work: path] {
     let tmp = (mktemp --directory --tmpdir go-check-XXXXXX)
     cp -r ...(glob ($work | path join "*")) $tmp
-    chmod -R u+w $tmp
     $tmp
 }
 
 def "course check-test" [l: record, work: path] {
     let tmp = (course stage $l $work)
     cp -r ...(glob ($l.dir | path join check "*")) $tmp
-    let r = (course test-json (course run $tmp go test -json -count=1 -vet=off ./...))
+    let r = (course test-json (course run $tmp go test -json -count=1 -vet=off $"-timeout=($env.COURSE_TIMEOUT? | default 180)s" ./...))
     rm -rf $tmp
     if not ($r.build | is-empty) { course show-build $r.build; return false }
     if ($r.tests | is-empty) {
@@ -410,11 +410,10 @@ def "course check-output" [l: record, work: path] {
         return false
     }
     let input_file = ($l.dir | path join check input.txt)
-    let limit = ($env.COURSE_TIMEOUT? | default "180")
     let run = if ($input_file | path exists) {
-        do { cd $tmp; open --raw $input_file | ^timeout $limit ./prog | complete }
+        do { cd $tmp; open --raw $input_file | ^./prog | complete }
     } else {
-        do { cd $tmp; ^timeout $limit ./prog | complete }
+        do { cd $tmp; ^./prog | complete }
     }
     rm -rf $tmp
     let norm = {|s| $s | lines | each {|x| $x | str trim --right } | str join "\n" | str trim --right }
@@ -443,7 +442,7 @@ def "course check-tests" [l: record, work: path] {
     # Your tests against the real code: they must pass.
     let real = (course stage $l $work)
     cp -r ...(glob ($l.dir | path join check impl "*")) $real
-    let r = (course test-json (course run $real go test -json -count=1 -vet=off ./...))
+    let r = (course test-json (course run $real go test -json -count=1 -vet=off $"-timeout=($env.COURSE_TIMEOUT? | default 180)s" ./...))
     rm -rf $real
     if not ($r.build | is-empty) { course show-build $r.build; return false }
     if not $r.ok {
@@ -462,7 +461,7 @@ def "course check-tests" [l: record, work: path] {
         let dir = (course stage $l $work)
         cp -r ...(glob ($m | path join "*")) $dir
         let about = if ($m | path join ABOUT | path exists) { open --raw ($m | path join ABOUT) | str trim } else { $m | path basename }
-        let mr = (course test-json (course run $dir go test -json -count=1 -vet=off ./...))
+        let mr = (course test-json (course run $dir go test -json -count=1 -vet=off $"-timeout=($env.COURSE_TIMEOUT? | default 180)s" ./...))
         rm -rf $dir
         if not ($mr.build | is-empty) {
             # Your tests use something the broken copy does not have: that

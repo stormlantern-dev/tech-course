@@ -1,21 +1,21 @@
-# Nushell config of the Go course user: everything below is plain Nushell.
-# The look (colours, prompt, tables) is shared with the other tracks in
-# /opt/course/look.nu; the trainer adds `lesson` and `check`.
+# The Go course's shell setup. The guest's init runs Nushell with
+# `--execute "source /opt/wali/setup.nu"`, so what this file defines stays
+# defined at the prompt. HOME is /root; everything here is redone on every
+# boot. Everything below is plain Nushell.
+#
+# Go is on the system's disk at /usr/local/go (its bin/ is init's PATH,
+# with nu and gopls), its settings (CGO_ENABLED=0, GOTOOLCHAIN=local,
+# GOPROXY=off) in /usr/local/go/go.env. The build cache (and gopls's) for
+# the packages the lessons use is on that disk too, under a writable
+# overlay at ~/.cache/go-build (init, from the page's wali_args).
+
+# ~/course is the page's (kept in the browser); progress goes in it too,
+# in .state, which the page keeps under its own key.
+$env.COURSE_WORK = "/root/course"
+$env.COURSE_STATE = "/root/course/.state"
 
 source /opt/training/trainer.nu
 source /opt/course/look.nu
-
-# Go's own settings (CGO_ENABLED=0, GOTOOLCHAIN=local, GOPROXY=off) are in
-# /usr/local/go/go.env, so they hold for every program, not only this shell.
-$env.PATH = ($env.PATH | prepend [/usr/local/go/bin ($env.HOME | path join go bin)] | uniq)
-
-# The image ships a build cache for the standard library packages the
-# lessons use (scripts/build-image.nu). Go trims entries it has not used
-# for 5 days, once a day, by the time in trim.txt: tell it it just did.
-let trim = ($env.HOME | path join .cache go-build trim.txt)
-if ($trim | path dirname | path exists) {
-    try { date now | format date "%s" | save --force $trim }
-}
 
 # The welcome text, wrapped to the terminal's width.
 def "course banner" [] {
@@ -26,7 +26,7 @@ def "course banner" [] {
     print ""
     do $say $"(ansi { fg: $MOCHA.sky attr: b })\u{e627}  Welcome to the Go course!(ansi reset)"
     print $"  ($rule)"
-    do $say $"(ansi { fg: $MOCHA.subtext })A real Linux with the Go (version-of-go) toolchain runs in your browser tab. Write code in the editor, run it here. This shell is Nushell.(ansi reset)"
+    do $say $"(ansi { fg: $MOCHA.subtext })A real Linux with the Go (version-of-go) toolchain runs in your browser tab, compiled to WebAssembly. Write code in the editor, run it here. This shell is Nushell.(ansi reset)"
     print ""
     let done = (course done | length)
     let next = (course next)
@@ -40,6 +40,6 @@ def "course banner" [] {
     print ""
 }
 
-def version-of-go [] { open --raw /usr/local/go/VERSION | lines | first | str replace "go" "" }
+def version-of-go [] { open --raw /usr/local/go/VERSION | lines | first | str replace "go" "" | str replace --regex '-wali\d+$' '' }
 
 course banner

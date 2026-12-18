@@ -1,5 +1,5 @@
 # On a pushed tag v*: for every track (tracks/<track>/), build the static
-# site (Go: and its course image), test the lessons, and attach the site to
+# site, test the lessons, and attach the site to
 # the GitHub release of that tag as
 #   <track>-course-site.tar.gz          dist/<track>/'s contents at the archive root
 #   <track>-course-site.tar.gz.sha256   its SHA-256
@@ -8,12 +8,11 @@
 name: release
 
 #
-# It also runs on pushes to main that change the image's or a track's
-# inputs: it then builds and tests the Go image and saves it to the cache,
-# and tests the Nushell track (host and browser). A run can only
-# restore caches saved on its own ref or on the default branch, so a cache
-# saved by a tag's run would be invisible to the next tag; saved on main,
-# every later tag finds it.
+# It also runs on pushes to main that change a track's inputs: it then
+# tests every track's lessons on the host and the Nushell track in the
+# browser. (Until v0.5.x the Go track ran on unkernel and its arm64 image
+# was built and cached here; since the Go track runs on wali, every track
+# does, and no image is built.)
 on:
   push:
     tags: ["v*"]
@@ -25,133 +24,21 @@ on:
       - "scripts/build-site.nu"
       - "scripts/wali-inputs.nu"
       - "tests/nushell.mjs"
-      - "scripts/build-image.nu"
-      - "scripts/warm-go-cache.sh"
-      - "scripts/image-key.nu"
+      - "tests/go.mjs"
       - ".github/workflows/release.yml"
 
 permissions:
   contents: write # create the release and upload its assets
 
 jobs:
-  site:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # The Nushell track runs on the wali runtime since v0.5.0: the
-          # wali-site job below.
-          # The Go image's caches are filled by building every lesson with
-          # the image's own linux/arm64 toolchain in an arm64 container
-          # (NOTES.md, "Go in the guest"): native on GitHub's arm64 runner.
-          - track: go
-            runner: ubuntu-24.04-arm
-            nu_arch: aarch64
-            nu_sha256: "19966b94ae19f52e2cf0402cb99844ddfa06e2361cf6c77b1b2e29abd17e9188"
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 120
-    env:
-      # Bump to force a fresh image build (README: "Image cache").
-      IMAGE_CACHE_VERSION: "v1"
-      NU_VERSION: "0.117.0"
-      NU_ARCH: ${{ matrix.nu_arch }}
-      NU_SHA256: ${{ matrix.nu_sha256 }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: npm
-
-      - name: Install Nushell (pinned, the same version as the image)
-        run: |
-          curl -fsSL -o nu.tar.gz "https://github.com/nushell/nushell/releases/download/${NU_VERSION}/nu-${NU_VERSION}-${NU_ARCH}-unknown-linux-musl.tar.gz"
-          echo "${NU_SHA256}  nu.tar.gz" | sha256sum -c -
-          mkdir -p "$HOME/.local/bin"
-          tar -xzf nu.tar.gz -C "$HOME/.local/bin" --strip-components=1 "nu-${NU_VERSION}-${NU_ARCH}-unknown-linux-musl/nu"
-          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-
-      - run: npm ci
-
-      - name: Test the lessons
-        run: nu tracks/${{ matrix.track }}/test-lessons.nu
-
-      # The image (Nushell: about 4 min, zstd level 22; Go: longer) only
-      # changes with its inputs: scripts/image-key.nu hashes them (build
-      # scripts, image pins, the track's settings, rootfs and lessons), so a
-      # release that changes only the page, the font or the link card
-      # reuses the cached image. The build is reproducible, so a cached
-      # image is the image a build would make (for Go apart from gopls's
-      # cache, ~/.cache/gopls; NOTES.md, "Go in the guest").
-      - name: Image cache key
-        id: image-key
-        run: echo "key=course-image-${IMAGE_CACHE_VERSION}-${{ matrix.track }}-$(nu scripts/image-key.nu --track ${{ matrix.track }})" >> "$GITHUB_OUTPUT"
-
-      - name: Restore the image
-        id: image-cache
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: build/${{ matrix.track }}.erofs
-          key: ${{ steps.image-key.outputs.key }}
-
-      # Preinstalled on ubuntu-24.04; installed here if the arm64 runner's
-      # image lacks it.
-      - name: Podman
-        if: steps.image-cache.outputs.cache-hit != 'true'
-        run: |
-          command -v podman || { sudo apt-get update -qq && sudo apt-get install -y -qq podman; }
-          podman --version
-
-      - name: Build the image (podman)
-        if: steps.image-cache.outputs.cache-hit != 'true'
-        run: nu scripts/build-image.nu --track ${{ matrix.track }}
-
-      - name: Image in use
-        run: |
-          echo "cache hit: ${{ steps.image-cache.outputs.cache-hit }}"
-          sha256sum build/${{ matrix.track }}.erofs
-
-      - name: Boot the image and drive the course
-        run: node tests/guest.mjs --track ${{ matrix.track }}
-
-      - name: Build the site (link preview tags for where the blog serves it)
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: nu scripts/build-site.nu --track ${{ matrix.track }} --site-url-from-track
-
-      - name: Pack dist/<track>/ (reproducible archive)
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          ASSET: ${{ matrix.track }}-course-site.tar.gz
-        run: |
-          tar --sort=name --mtime='@1796342400' --owner=0 --group=0 --numeric-owner \
-            -C "dist/${{ matrix.track }}" -cf - . | gzip -n -9 > "$ASSET"
-          sha256sum "$ASSET" > "$ASSET.sha256"
-          cat "$ASSET.sha256"
-          tar -tzvf "$ASSET"
-
-      # Both tracks' jobs attach to the same release: whichever comes first
-      # creates it, the other uploads to it.
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ github.token }}
-          ASSET: ${{ matrix.track }}-course-site.tar.gz
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --title "$GITHUB_REF_NAME" \
-              --notes "Static sites of the course tracks. Unpack <track>-course-site.tar.gz into any directory of a static host (e.g. the blog's lessons/<track>/); check it against <track>-course-site.tar.gz.sha256." \
-              || gh release view "$GITHUB_REF_NAME" >/dev/null
-          fi
-          gh release upload "$GITHUB_REF_NAME" "$ASSET" "$ASSET.sha256" --clobber
-
-  # The Rust and Nushell tracks (runtime wali): no image build here. Their
-  # systems (runtime, kernel, initramfs, the disk with nu, for Rust the whole
-  # toolchain) come from the toolchain build as archives pinned in
-  # image/pins.nuon (wali, wali_nushell); scripts/wali-inputs.nu fetches and
-  # checks them. Until an archive is published (url null), its track's job
-  # only runs the host tests and says so. The Rust site is built on tags
-  # only (a 155 MB archive); the Nushell site (13 MB) also on main, so its
+  # Every track runs on wali: no image build here. Their systems (runtime,
+  # kernel, initramfs, the disk with nu, for Rust the whole toolchain, for
+  # Go Go's toolchain and its caches) come from builds outside this
+  # workflow as archives pinned in image/pins.nuon (wali, wali_nushell,
+  # wali_go); scripts/wali-inputs.nu fetches and checks them. Until an
+  # archive is published (url null), its track's job only runs the host
+  # tests and says so. The Rust and Go sites are built on tags only (archives
+  # of 155 MB and about 100 MB); the Nushell site (13 MB) also on main, so its
   # browser test runs there too.
   wali-site:
     strategy:
@@ -164,6 +51,9 @@ jobs:
           - track: nushell
             inputs: wali_nushell
             browser_test: tests/nushell.mjs
+          - track: go
+            inputs: wali_go
+            browser_test: tests/go.mjs
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -189,7 +79,8 @@ jobs:
 
       # Rust: the runner's stable Rust (with rustfmt and clippy) is enough:
       # every solution passes, every starter builds and fails. Nushell: the
-      # trainer on the host's nu, the same version as the guest's.
+      # trainer on the host's nu, the same version as the guest's. Go: Go's
+      # own release of the pinned version (test-lessons.nu downloads it).
       - name: Lesson tests on the host
         run: nu tracks/${{ matrix.track }}/test-lessons.nu
 

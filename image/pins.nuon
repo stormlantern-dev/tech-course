@@ -89,4 +89,15 @@
     sha256: "348816070d8e41daf4cba3385eacae3173241dcc45e9180a83e55cedf3c60c24"
     size: 13369578
   }
+  # The Go track's system: the same runtime as `wali_nushell` plus WASI
+  # for Go's wasip1 programs (wali-runtime branch go/wasip1 at 2bab289), its init
+  # (overlays, environment, the editor's gopls on a second console), and
+  # disk/: Go with image/go-wali.patch built for wasip1, gopls, nu and the
+  # warm caches (scripts/build-wali-go.sh). Packed from build/wali-go/ by
+  # `scripts/wali-inputs.nu pack --inputs wali_go`. Not published yet.
+  wali_go: {
+    url: null
+    sha256: null
+    size: null
+  }
 }

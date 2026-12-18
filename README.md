@@ -1,11 +1,9 @@
 # Tech course
 
 Interactive developer courses that run entirely in your browser. The page
-boots a real Linux kernel compiled to WebAssembly (Nushell and Rust: Linux
-for wasm with our [wali-runtime](https://github.com/stormlantern-dev/wali-runtime),
-where every program is a wasm module; Go:
-[unkernel](https://github.com/pithings/unkernel), which emulates aarch64),
-starts [Nushell](https://www.nushell.sh/) in it, and draws the terminal with
+boots a real Linux kernel compiled to WebAssembly (Linux for wasm with our
+[wali-runtime](https://github.com/stormlantern-dev/wali-runtime), where
+every program is a wasm module: no emulator), starts [Nushell](https://www.nushell.sh/) in it, and draws the terminal with
 [ghostty-web](https://github.com/coder/ghostty-web). There is no server
 behind it: the host only serves static files, and nothing you type leaves
 the tab.
@@ -15,21 +13,19 @@ Three tracks, each its own site and image:
 | Track | Layout | What runs in the guest |
 | --- | --- | --- |
 | [Nushell](tracks/nushell/) (11 lessons) | the terminal fills the page; `lesson` and `check { pipeline }` in Nushell | Nushell 0.117 compiled to WebAssembly (`wasm32-wali-linux-musl`), on Linux for wasm like the Rust track |
-| [Go](tracks/go/) (28 lessons) | lesson pane, Monaco editor, terminal | Go 1.27 (`go run`, `go test`, `go vet`, `gofmt`), with Nushell as the shell |
+| [Go](tracks/go/) (28 lessons) | lesson pane, Monaco editor, terminal | Go 1.27 (`go run`, `go test`, `go vet`, `gofmt`, gopls), Go's own compiler built for WebAssembly (`GOOS=wasip1`, with a patch), with Nushell as the shell |
 | [Rust](tracks/rust/) (24 lessons) | lesson pane, Monaco editor, terminal | Rust nightly (`cargo run`, `cargo test`, `cargo fmt`, clippy) compiled to WebAssembly, on Linux for wasm instead of unkernel, with Nushell as the shell |
 
 ```
 keypress → ghostty-web → pty.write() ─┐
                                       ▼
-  Go:       Web Worker: unkernel (Linux 7.3 in wasm, aarch64 user space)
-                                      │  /usr/bin/nu + /opt/training/trainer.nu + /usr/local/go
-  Nushell,  Web Workers: wali-runtime (Linux 7.1 in wasm, wasm32 user space)
-  Rust:                               │  nu (+ the Rust toolchain) on a disk loaded in chunks
+            Web Workers: wali-runtime (Linux 7.1 in wasm, wasm32 user space)
+                                      │  nu (+ the Rust or Go toolchain) on a disk loaded in chunks
                                       ▼
 ghostty-web renders ← term.write() ← pty.output
 
-Go track:  Monaco ── save via the guest ──▶ ~/course (a MemoryFs on the page, over 9p) ──▶ localStorage
-           Monaco ◀── LSP over pipes ──▶ gopls serve (in the guest)
+Go, Rust:  Monaco ── save ──▶ ~/course (a CourseFS on the page, over virtio-fs) ──▶ localStorage
+Go:        Monaco ◀── LSP over a second console (/dev/hvc1) ──▶ gopls serve (in the guest)
 ```
 
 In the Nushell track you end your pipeline with `| check 1`, which
@@ -50,9 +46,11 @@ Shift+Insert pastes, and Ctrl+C stays the interrupt.
 [NOTES.md](NOTES.md) has what was measured and verified, the failure
 modes, and why things are built the way they are.
 
-### The Nushell and Rust tracks
+### The machine
 
-The Nushell track (since v0.5.0) and the Rust track run on another machine: Linux compiled to WebAssembly
+Every track runs on Linux compiled to WebAssembly (the Nushell track
+since v0.5.0, the Go track after v0.5.0; before, both ran on
+[unkernel](https://github.com/pithings/unkernel), which emulates aarch64): Linux compiled to WebAssembly
 (tombl/distro's runtime with our WALI system-call bridge,
 [web/wali.js](web/wali.js)), where every program is a wasm32 module. The
 whole Rust toolchain (rustc, cargo, clippy, rustfmt) and Nushell are built
@@ -87,22 +85,24 @@ get a page that says what is missing.
 
 To build it: Node 24+, [Nushell](https://www.nushell.sh/) (the build
 scripts are Nushell; the tests expect the same version as the image,
-0.117.0), and podman (rootless is fine) for the Go image build. The
-Nushell and Rust tracks' systems are pinned archives
-(`nu scripts/wali-inputs.nu fetch [--inputs wali_nushell]`).
+0.117.0). The tracks' systems are pinned archives
+(`nu scripts/wali-inputs.nu fetch [--inputs wali_nushell|wali_go]`); the
+Go one is built by `scripts/build-wali-go.sh` (Go's release with
+`image/go-wali.patch`, built for wasip1, and its caches filled on the host;
+needs bwrap, mke2fs and debugfs; NOTES.md, "Go on wali").
 
 ## Build and run
 
 ```nu
-npm ci                                      # unkernel, ghostty-web, monaco-editor, playwright-core (tests)
+npm ci                                      # ghostty-web, monaco-editor, playwright-core (tests)
 nu scripts/wali-inputs.nu fetch --inputs wali_nushell   # build/wali-nushell/ (Nushell's system, 13 MB)
 nu scripts/wali-inputs.nu fetch             # build/wali/ (Rust's system, 155 MB)
-nu scripts/build-image.nu --track go        # build/go.erofs (longer: fills Go's build cache inside the guest)
+scripts/build-wali-go.sh WALI_RUNTIME       # build/wali-go/ (Go's system; or fetch --inputs wali_go once published)
 nu scripts/build-site.nu                    # dist/<track>/ for every track
 node scripts/serve.mjs dist/go              # http://localhost:8080/
 ```
 
-`scripts/build-image.nu` downloads unkernel's Alpine image, Nushell's
+`scripts/build-image.nu` (unused since the Go track left unkernel) downloads unkernel's Alpine image, Nushell's
 static aarch64 build and, for the Go track, Go's linux/arm64 release (all
 pinned by SHA-256 in [image/pins.nuon](image/pins.nuon), cached in
 `build/cache/`), extracts the image in a throwaway Debian container, adds
@@ -145,8 +145,8 @@ Page parameters, for testing: `?shell=sh` (a POSIX shell instead of nu),
 nu tracks/nushell/test-lessons.nu            # every Nushell lesson's solution passes, wrong answers don't (host nu)
 nu tracks/go/test-lessons.nu                 # every Go lesson: solution passes, starter builds and fails, mutants caught (host Go, downloaded once)
 nu tracks/rust/test-lessons.nu               # every Rust lesson: the same, plus rustfmt and clippy (host cargo)
-node tests/guest.mjs --track go              # the same for Go: lesson, check, save, go run, check, with timings
-node tests/ide.mjs                           # the Go page in a real browser: editor, Run, Check, files kept across a reload
+node tests/go.mjs [--browser firefox]        # the Go page: every lesson's starter fails and solution passes, a reload
+node tests/ide.mjs [--browser firefox]       # the Go page: editor, Run, Check, gopls, files kept across a reload
 node tests/nushell.mjs [--browser firefox]   # the Nushell page: every lesson in both check forms, every trainer case, a reload
 node tests/nushell-memory.mjs --mem 256      # what the guest's memory limits: big tables, files in /tmp, page cache
 node tests/browser.mjs --browser chromium    # the Nushell page in a real browser, with timings (also --dir for another build)

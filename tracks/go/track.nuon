@@ -1,20 +1,39 @@
 # The Go track: lesson pane, Monaco editor and a Nushell terminal over
-# the real Go toolchain (go run, go test, go vet, gofmt) in the guest.
+# the real Go toolchain (go run, go test, go vet, gofmt, gopls) in the
+# guest. It runs on the same machine as the Rust and Nushell tracks
+# (runtime "wali", web/wali.js): Linux compiled to wasm, where every
+# program is a wasm module. Go's own compiler builds the toolchain and the
+# learner's programs for GOOS=wasip1, with a patch that lets them start
+# other programs and share the kernel's memory; the runtime gives them
+# WASI on the kernel's system calls. No emulator (through v0.5.0 it ran on
+# unkernel; NOTES.md, "Go on wali").
 {
   id: "go"
   title: "Go course"
   layout: "ide"
-  # go build needs room: 512 MiB measured enough for the course's
-  # programs (NOTES.md, "Go in the guest"); 768 leaves headroom for tests.
-  memory_mib: 768
-  distro: "gocourse"
-  uuid: "6e75636f-7572-7365-0000-000000000002"
+  runtime: "wali"
+  # The system: runtime, kernel, an initramfs with only init, and a disk
+  # with Go, gopls, nu and the warm caches, mounted at /usr/local/go (Go's
+  # own root), pinned as wali_go in image/pins.nuon (build/wali-go/;
+  # scripts/build-wali-go.sh).
+  wali_inputs: "wali_go"
+  wali_mount: "/usr/local/go"
+  # More for init: the build and gopls caches on the disk become writable
+  # (an overlay each, its changes in memory), and Go's root for every program.
+  wali_args: [
+    "wali_overlay=/usr/local/go/cache/go-build:/root/.cache/go-build"
+    "wali_overlay=/usr/local/go/cache/gopls:/root/.cache/gopls"
+    "wali_env=GOROOT=/usr/local/go"
+  ]
+  # The kernel's RAM: page cache (the toolchain's files as go reads them),
+  # /tmp (go build's work directories) and the caches' overlays. A
+  # program's heap (the compiler's, gopls's) is its own wasm memory,
+  # outside it.
+  memory_mib: 1024
   progress_key: "lessons/go/progress"
   osc_app: "go-course"
   state_dir: ".local/share/go-course"
-  # The Go toolchain (image/pins.nuon, go) and a prebuilt build cache for
-  # the packages the lessons use, so a go run takes seconds, not minutes.
-  go: true
+  editor: { language: "go", format: "gofmt -l -w . | ignore", format_label: "gofmt", insert_spaces: false, lsp: "gopls", lsp_path: "/usr/local/go/bin/gopls", run: "go run ." }
   site: {
     welcome: "Welcome to the Go course!"
     description: "An interactive Go course with a real Go toolchain running in your browser tab: an editor, go run and go test. No install, no server."

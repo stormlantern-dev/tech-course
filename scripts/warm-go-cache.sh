@@ -17,7 +17,9 @@
 # otherwise both the keys and the set of entries vary from build to build.
 set -eu
 epoch=$1
-export HOME=/home/user PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
+# WARM_HOME: the guest's home, when it is not /home/user (the Go track
+# on wali: /root, its caches made for GOOS=wasip1; scripts/build-wali-go.sh).
+export HOME=${WARM_HOME:-/home/user} PATH=/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin
 # Packages a learner may import (tracks/go/LESSONS.md): built even when no
 # lesson does, so experiments stay fast too.
 EXTRA="fmt strings strconv unicode unicode/utf8 errors math sort slices maps cmp iter bytes bufio io os time sync sync/atomic context encoding/json testing flag regexp log net/http net/http/httptest"
@@ -48,7 +50,9 @@ for d in /opt/training/lessons/*/; do
   # vet and test runs after it then hash that file's fresh mtime.
   go build -o /dev/null ./...
   go vet ./... || true
-  go test -count=1 ./... >/dev/null || echo "   ($slug: tests failed)"
+  # WARM_TEST_EXEC: a program that runs the test binaries (true where
+  # they cannot run, wasip1 on the host: built and cached all the same).
+  go test -count=1 ${WARM_TEST_EXEC:+-exec=$WARM_TEST_EXEC} ./... >/dev/null || echo "   ($slug: tests failed)"
   echo "== $slug"
 done
 du -sh "$HOME/.cache/go-build"
