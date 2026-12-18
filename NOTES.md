@@ -2472,10 +2472,9 @@ asks for, and 128 caps what a runaway `save` can make the tab hold.
 
 ### Open
 
-- The pinned archive `wali_nushell` has `url: null`: it must be attached
-  to a release (as `wali` was, `wali-inputs-63b53cf7`) before CI can fetch
-  it; until then CI skips the Nushell build and browser test with a
-  notice. **A version tag before that would release no Nushell site.**
+- The pinned archive `wali_nushell` is published as the pre-release
+  `wali-nushell-inputs-1` (as `wali` was, `wali-inputs-63b53cf7`); the
+  downloaded asset's sha256 matches the pin.
   `scripts/wali-inputs.nu pack --inputs wali_nushell` makes the same bytes
   again (checked: same sha256).
 - The init change is on wali-runtime's branch `guest/nushell-track`, not

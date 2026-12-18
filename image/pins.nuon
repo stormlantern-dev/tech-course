@@ -83,10 +83,9 @@
   # (the very file on `wali`'s toolchain disk) and its licence, as a
   # read-only ext4 in chunks (guest/mk-disk.sh). Packed from
   # build/wali-nushell/ by `scripts/wali-inputs.nu pack --inputs
-  # wali_nushell`. url is null until the archive is published as a release
-  # asset; CI then skips the Nushell site.
+  # wali_nushell`. Published as the pre-release wali-nushell-inputs-1.
   wali_nushell: {
-    url: null
+    url: "https://github.com/stormlantern-dev/tech-course/releases/download/wali-nushell-inputs-1/wali-nushell-inputs.tar.gz"
     sha256: "348816070d8e41daf4cba3385eacae3173241dcc45e9180a83e55cedf3c60c24"
     size: 13369578
   }
