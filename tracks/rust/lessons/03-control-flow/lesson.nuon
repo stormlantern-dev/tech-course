@@ -2,7 +2,7 @@
   title: "Control flow"
   files: ["src/lib.rs"]
   run: "cargo build"
-  hint: "`sum_to` and `collatz_steps` count in a `let mut` variable; for `collatz_steps`, `let mut n = n;` makes the parameter changeable, and `while n != 1` runs until it is done. For `fizzbuzz`, test `n % 15 == 0` before 3 and 5, and return `format!(\"Fizz\")` or `format!(\"{n}\")`."
+  hint: "`sum_to` and `collatz_steps` count in a `let mut` variable; for `collatz_steps`, `let mut n = n;` makes the parameter changeable, and `while n != 1` runs until it is done. For `fizzbuzz`, test `n % 15 == 0` before 3 and 5, and return `String::from(\"Fizz\")` (a bare `\"Fizz\"` is a `&str`, not a `String`) or `n.to_string()`."
   check: { kind: "test" }
-  clippy_allow: ["manual_is_multiple_of", "useless_format"]
+  clippy_allow: ["manual_is_multiple_of"]
 }

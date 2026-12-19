@@ -38,12 +38,12 @@ pub fn collatz_steps(n: u64) -> u32 {
 /// only, otherwise the number, e.g. "7".
 pub fn fizzbuzz(n: u32) -> String {
     if n % 15 == 0 {
-        format!("FizzBuzz")
+        String::from("FizzBuzz")
     } else if n % 3 == 0 {
-        format!("Fizz")
+        String::from("Fizz")
     } else if n % 5 == 0 {
-        format!("Buzz")
+        String::from("Buzz")
     } else {
-        format!("{n}")
+        n.to_string()
     }
 }
