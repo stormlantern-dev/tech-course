@@ -78,8 +78,8 @@
     size: 155068319
   }
   # The Nushell track's system: the same runtime and kernel as `wali`, an
-  # initramfs with only init (wali-runtime's guest/init.c, branch
-  # guest/nushell-track at bd65146), and disk/: nu 0.117.0 for wasm32-wali-linux-musl
+  # initramfs with only init (wali-runtime's guest/init.c at bd65146, on
+  # its main), and disk/: nu 0.117.0 for wasm32-wali-linux-musl
   # (the very file on `wali`'s toolchain disk) and its licence, as a
   # read-only ext4 in chunks (guest/mk-disk.sh). Packed from
   # build/wali-nushell/ by `scripts/wali-inputs.nu pack --inputs
@@ -90,7 +90,7 @@
     size: 13369578
   }
   # The Go track's system: the same runtime as `wali_nushell` plus WASI
-  # for Go's wasip1 programs (wali-runtime branch go/wasip1 at 2bab289), its init
+  # for Go's wasip1 programs (wali-runtime main at 2bab289), its init
   # (overlays, environment, the editor's gopls on a second console), and
   # disk/: Go with image/go-wali.patch built for wasip1, gopls, nu and the
   # warm caches (scripts/build-wali-go.sh). Packed from build/wali-go/ by
