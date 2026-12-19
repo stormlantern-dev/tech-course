@@ -19,7 +19,7 @@
 #   scripts/build-wali-go.sh WALI_RUNTIME
 #
 # WALI_RUNTIME is a built checkout of stormlantern-dev/wali-runtime
-# (branch go/wasip1): dist/, vmlinux.wasm and guest/init. nu comes from
+# (main, from 2bab289 on): dist/, vmlinux.wasm and guest/init. nu comes from
 # build/wali-nushell/ (scripts/wali-inputs.nu fetch --inputs wali_nushell).
 set -euo pipefail
 RT=$(realpath "${1:?WALI_RUNTIME}")

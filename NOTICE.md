@@ -90,7 +90,7 @@ The Rust track:
 | The course archive (`distros/course-<h>.cpio`): the trainer, the lessons, the shell setup | | MIT | this repository (`tracks/rust/`, `tracks/common/`) |
 
 The Go track (`dist/go/`, after v0.5.0) ships the same runtime pieces
-as the Rust track (the wali-runtime build from its branch `go/wasip1`,
+as the Rust track (the wali-runtime build from its main at 2bab289,
 which adds WASI for Go's programs, and the same kernel), and instead of
 the Rust initramfs and toolchain:
 

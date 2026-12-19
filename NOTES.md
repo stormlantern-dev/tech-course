@@ -2334,7 +2334,7 @@ toolchain disk.
   is the one on the Rust toolchain disk, sha256 b4b21235…). The disk is made
   by wali-runtime's `guest/mk-disk.sh` (reproducible: same manifest on a
   rebuild).
-- **init** (wali-runtime, branch `guest/nushell-track`, commit bd65146): mounts `/dev/vda`
+- **init** (wali-runtime commit bd65146, merged into its main): mounts `/dev/vda`
   only when asked: `wali_rustdisk` (the Rust toolchain, as before) or
   `wali_disk=DIR` (here `/opt/wali/nu`). It runs the initramfs's nu if
   there is one, else the disk's; `wali_host=NAME` names the host; it sets
@@ -2477,8 +2477,7 @@ asks for, and 128 caps what a runaway `save` can make the tab hold.
   downloaded asset's sha256 matches the pin.
   `scripts/wali-inputs.nu pack --inputs wali_nushell` makes the same bytes
   again (checked: same sha256).
-- The init change is on wali-runtime's branch `guest/nushell-track`, not
-  merged. The Rust track's initramfs still has the previous init; the new
+- The init change (bd65146) is merged into wali-runtime's main. The Rust track's initramfs still has the previous init; the new
   one boots it the same way (same arguments), not yet tested in the
   browser.
 - Filling the guest's RAM with files panics the kernel (above). A limit
@@ -2588,7 +2587,7 @@ gopls, vet and `go test -json` exactly as on a laptop.
 - **The system** (pinned as `wali_go` in `image/pins.nuon`, made by
   `scripts/build-wali-go.sh` into `build/wali-go/`, packed by
   `scripts/wali-inputs.nu pack --inputs wali_go`): the Nushell track's
-  runtime and kernel with wali-runtime's branch `go/wasip1` (2bab289) as
+  runtime and kernel with wali-runtime at 2bab289 (merged into its main) as
   the runtime, an initramfs with only init, and a disk of 473 MiB (406
   chunks, 88.7 MB gzipped) mounted at `/usr/local/go`: Go's root
   (`bin/go`, `gofmt`, the tools in `pkg/tool/wasip1_wasm`, `src` without
@@ -2672,8 +2671,8 @@ A hello world built in the guest is a 3.1 MB wasm module.
 - The archive `wali_go` (made by `scripts/wali-inputs.nu pack --inputs
   wali_go` from `build/wali-go/`, 94 MB) is published as the pre-release
   wali-go-inputs-1 and pinned in `image/pins.nuon`.
-- The patched Go lives as `image/go-wali.patch` here; the runtime side on
-  wali-runtime's branch `go/wasip1` (2bab289), not merged. The Rust and
+- The patched Go lives as `image/go-wali.patch` here; the runtime side is
+  wali-runtime 2bab289, merged into its main. The Rust and
   Nushell tracks still use the pinned runtime from before it.
 - gopls's first completion is about 1 s slower than on unkernel. gopls
   hashes its own 57 MB executable at start (its cache directory is named
