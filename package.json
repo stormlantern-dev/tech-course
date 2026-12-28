@@ -12,7 +12,7 @@
   "dependencies": {
     "ghostty-web": "0.4.0",
     "monaco-editor": "0.58.0",
-    "unkernel": "0.3.0-261202-b033dc7"
+    "unkernel": "0.3.0-261211-8c60aa6"
   },
   "private": true,
   "license": "MIT",
